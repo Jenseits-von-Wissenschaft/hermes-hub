@@ -1,0 +1,121 @@
+"""The MCP server a harness starts over stdio for Hermes's tools (harness_kit; docs/EXECUTORS.md).
+
+A harness starts it as one of its MCP servers:
+    python3 proxy.py SPEC_JSON
+It lists the Hermes tools its client was granted (vision, image generation, speech, crawl4ai, Obsidian, Hindsight…),
+as the spec file names them, and forwards each call over a local socket to the Hermes process that serves them
+(``server.py``). That process runs the call as Hermes runs its own agents' tool calls, with the carrying plugin's
+checks first, and sends the result back. Nothing here runs a tool or holds a key; the socket is private to the user
+and every request carries the server's token. Standard library only: it runs in the harness's environment, not in
+Hermes, and imports nothing from its package.
+
+The spec's ``label``, ``subject``, ``host`` and ``server_info`` set the wording of this proxy's own failures and its
+server name, so each plugin keeps its own voice.
+"""
+import json
+import socket
+import sys
+import threading
+
+PROTOCOL = '2025-06-18'
+CALL_SECONDS = 900  # image generation and crawls can take minutes; the harness's own tool timeout is set to match
+SERVER = 'hermes'
+
+
+def ask(spec, name, arguments):
+    """One call forwarded to the serving Hermes process: (text, is_error)."""
+    label, subject, host = spec.get('label') or 'hermes', spec.get('subject') or 'session', spec.get('host') or 'Hermes'
+    request = json.dumps({'token': spec['token'], 'name': name, 'arguments': arguments}) + '\n'
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(CALL_SECONDS)
+            conn.connect(spec['socket'])
+            conn.sendall(request.encode())
+            data = b''
+            while not data.endswith(b'\n'):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+    except OSError as exc:
+        return f'{label}: {host} did not answer ({exc}); the {subject} may have ended', True
+    try:
+        answer = json.loads(data.decode('utf-8', 'replace'))
+    except ValueError:
+        return f'{label}: {host} sent no readable answer', True
+    return str(answer.get('result') or ''), bool(answer.get('error'))
+
+
+class Server:
+    def __init__(self, spec, out=sys.stdout):
+        self.spec = spec
+        self.out = out
+        self.lock = threading.Lock()
+        self.names = {tool['name'] for tool in spec['tools']}
+
+    def send(self, message):
+        with self.lock:
+            self.out.write(json.dumps(message) + '\n')
+            self.out.flush()
+
+    def reply(self, ident, result=None, error=None):
+        message = {'jsonrpc': '2.0', 'id': ident}
+        if error is not None:
+            message['error'] = error
+        else:
+            message['result'] = result
+        self.send(message)
+
+    def call(self, ident, params):
+        name = params.get('name')
+        if name not in self.names:
+            label, subject = self.spec.get('label') or 'hermes', self.spec.get('subject') or 'session'
+            self.reply(ident, {'content': [{'type': 'text', 'text': f'{label}: {name} is not granted to this '
+                                                                      f'{subject}'}], 'isError': True})
+            return
+        arguments = params.get('arguments') if isinstance(params.get('arguments'), dict) else {}
+        text, is_error = ask(self.spec, name, arguments)
+        self.reply(ident, {'content': [{'type': 'text', 'text': text}], 'isError': is_error})
+
+    def handle(self, message):
+        method, ident = message.get('method'), message.get('id')
+        params = message.get('params') if isinstance(message.get('params'), dict) else {}
+        if ident is None:
+            return  # a notification (initialized, cancelled): nothing to answer
+        if method == 'initialize':
+            version = params.get('protocolVersion') if isinstance(params.get('protocolVersion'), str) else PROTOCOL
+            self.reply(ident, {'protocolVersion': version, 'capabilities': {'tools': {'listChanged': False}},
+                               'serverInfo': {'name': self.spec.get('server_info') or 'hermes-tools', 'version': '1'},
+                               'instructions': self.spec.get('instructions') or ''})
+        elif method == 'ping':
+            self.reply(ident, {})
+        elif method == 'tools/list':
+            self.reply(ident, {'tools': self.spec['tools']})
+        elif method == 'tools/call':
+            threading.Thread(target=self.call, args=(ident, params), daemon=True).start()
+        else:
+            self.reply(ident, error={'code': -32601, 'message': f'method not found: {method}'})
+
+    def serve(self, lines):
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                self.send({'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'parse error'}})
+                continue
+            for item in message if isinstance(message, list) else [message]:
+                if isinstance(item, dict):
+                    self.handle(item)
+
+
+def main():
+    with open(sys.argv[1]) as handle:
+        spec = json.load(handle)
+    Server(spec).serve(sys.stdin)
+
+
+if __name__ == '__main__':
+    main()

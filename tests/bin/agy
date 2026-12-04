@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Stand-in for `agy plugin ...`: installs into $HOME/.gemini/config/plugins as agy 1.5.24 does (checked in a
+scratch HOME on 2026-12-04)."""
+import json, os, shutil, sys
+from pathlib import Path
+
+root = Path(os.environ['HOME']) / '.gemini' / 'config'
+args = sys.argv[1:]
+manifest = root / 'import_manifest.json'
+
+
+def imports():
+    return (json.loads(manifest.read_text()).get('imports') if manifest.exists() else None) or []
+
+
+def save(items):
+    root.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps({'imports': items or None}, indent=2))
+
+
+if args[:2] == ['plugin', 'validate']:
+    assert (Path(args[2]) / 'plugin.json').is_file()
+    print('Validation passed')
+elif args[:2] == ['plugin', 'install']:
+    source = Path(args[2])
+    name = json.loads((source / 'plugin.json').read_text())['name']
+    shutil.copytree(source, root / 'plugins' / name)
+    save([i for i in imports() if i['name'] != name] + [{'name': name, 'source': 'antigravity', 'components': ['hooks']}])
+elif args[:2] == ['plugin', 'uninstall']:
+    shutil.rmtree(root / 'plugins' / args[2], ignore_errors=True)
+    save([i for i in imports() if i['name'] != args[2]])
+    print(f'Uninstalled plugin "{args[2]}"')
+else:
+    sys.exit(f'stand-in agy: unknown call {args}')

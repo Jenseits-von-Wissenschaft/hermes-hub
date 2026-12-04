@@ -1,0 +1,19 @@
+"""harness_kit: Hermes's context in coding harnesses, shared by hermes-hub and agent-routing.
+
+The master copy lives in hermes-hub (``plugin/hermes-hub/hub/harness_kit``). agent-routing carries a pinned copy
+(``routing/harness_kit``) that its ``scripts/sync-kit.py`` updates; its tests fail when that copy drifts from the pin.
+
+- ``rules``: which Hermes tools may be served to a harness, and the read-only rule for connected accounts.
+- ``server``: the socket server that runs those tools through Hermes's own dispatch, one token per client, and
+  answers the carrying plugin's own read-only context tools.
+- ``proxy``: the MCP server a harness starts over stdio; it forwards each call to that socket (standard library
+  only, since it runs in the harness's environment, not in Hermes).
+- ``context``: the user's Hermes memory as a prompt section, and the user's skills linked where a harness loads them.
+- ``priors``: the Hermes priors (working style, memory files, a Hindsight recall for the work) and Hindsight recall.
+- ``places``: the MCP server entry each harness reads, and what its session-start hook prints, in its own shape.
+- ``redact``: secret-looking text masked before it leaves Hermes.
+
+Rules for this package: standard library and Hermes's own modules only, and never an import of the plugin that
+carries it (each carrying plugin's tests check both), so the same files can move between plugins unchanged.
+"""
+VERSION = '0.3.0'  # 0.3.0: config without PyYAML, session priors (focus, limit), hook output shapes

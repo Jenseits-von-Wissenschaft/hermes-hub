@@ -1,0 +1,12 @@
+#!/bin/sh
+# hermes-priors: the Hermes priors for a harness session (hub/priors_cli.py). Harness session-start hooks run it.
+# It picks a python3 that exists (Hermes's own, then PATH, then the system's) and never fails the session.
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 0
+hermes_home=${HERMES_HOME:-$HOME/.hermes}
+for python in "$hermes_home/hermes-agent/venv/bin/python" "$(command -v python3 2>/dev/null)" /usr/bin/python3; do
+    if [ -n "$python" ] && [ -x "$python" ]; then
+        "$python" -I "$here/hub/priors_cli.py" "$@" 2>/dev/null
+        exit 0
+    fi
+done
+exit 0

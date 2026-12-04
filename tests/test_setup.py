@@ -1,0 +1,162 @@
+"""hermes hub setup and undo: the hook in each harness's own config, backups first, and undo back to before."""
+import json
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from conftest import BIN, PLUGIN
+from hermes_hub_plugin.hub import cli, harnesses
+
+
+@pytest.fixture
+def places(home, tmp_path):
+    user = tmp_path / 'user'
+    user.mkdir()
+    environ = {'HOME': str(user), 'PATH': f"{BIN}:{os.environ['PATH']}"}
+    return harnesses.Places(home, environ=environ, plugin_dir=PLUGIN)
+
+
+def _hooks(places):
+    return json.loads((places.codex / 'hooks.json').read_text())
+
+
+def test_the_hook_command_runs_the_plugins_hermes_priors_and_names_a_non_default_home(places, tmp_path):
+    command = places.hook_command('codex-cli')
+    assert command.startswith(str(PLUGIN / 'bin' / 'hermes-priors')) and harnesses.MARK in command
+    assert '--harness codex-cli --home' in command
+    default = harnesses.Places(tmp_path / 'user' / '.hermes', environ=places.environ, plugin_dir=PLUGIN)
+    assert '--home' not in default.hook_command('codex-cli')
+    assert harnesses.canonical('codex') == 'codex-cli' and harnesses.canonical('agy') == 'antigravity'
+    with pytest.raises(harnesses.SetupError):
+        harnesses.canonical('kimi-code')
+
+
+def test_codex_setup_creates_hooks_json_and_undo_removes_it(places):
+    report = harnesses.setup(places, 'codex')
+    group = _hooks(places)['hooks']['SessionStart'][0]
+    assert group['matcher'] == 'startup|clear|compact'
+    assert group['hooks'][0]['additionalContextLimit'] == 4000 and group['hooks'][0]['timeout'] == 15
+    assert any('/hooks' in line for line in report['next'])
+    assert harnesses.load_state(places.home)['codex-cli']['installed'] is True
+    report = harnesses.undo(places, 'codex-cli')
+    assert not (places.codex / 'hooks.json').exists() and 'removed (setup created it)' in report['done'][-1]
+    assert 'codex-cli' not in harnesses.load_state(places.home)
+
+
+def test_codex_keeps_the_users_hooks_and_undo_restores_the_file_byte_for_byte(places):
+    places.codex.mkdir(parents=True)
+    original = '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo mine"}]}],\n' \
+               ' "PreToolUse": []}}'
+    (places.codex / 'hooks.json').write_text(original)
+    harnesses.setup(places, 'codex-cli')
+    harnesses.setup(places, 'codex-cli')  # again: still one hub entry, and the first backup
+    starts = _hooks(places)['hooks']['SessionStart']
+    assert [g['hooks'][0]['command'] for g in starts][0] == 'echo mine' and len(starts) == 2
+    report = harnesses.undo(places, 'codex-cli')
+    assert (places.codex / 'hooks.json').read_text() == original
+    assert 'restored from the backup' in report['done'][-1]
+
+
+def test_codex_undo_keeps_changes_made_since_setup(places):
+    harnesses.setup(places, 'codex-cli')
+    data = _hooks(places)
+    data['hooks']['Stop'] = [{'hooks': [{'type': 'command', 'command': 'echo later'}]}]
+    (places.codex / 'hooks.json').write_text(json.dumps(data))
+    report = harnesses.undo(places, 'codex-cli')
+    assert _hooks(places) == {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'echo later'}]}]}}
+    assert 'stays without' in report['done'][-1]
+
+
+def test_codex_setup_warns_when_hooks_are_switched_off(places):
+    places.codex.mkdir(parents=True)
+    (places.codex / 'config.toml').write_text('[features]\nhooks = false\n')
+    report = harnesses.setup(places, 'codex-cli')
+    assert any('turns hooks off' in line for line in report['next'])
+
+
+def test_claude_setup_installs_the_plugin_with_claudes_own_commands_and_undo_restores(places):
+    places.claude.mkdir(parents=True)
+    original = '{\n  "model": "opus",\n  "enabledPlugins": {"other@x": true}\n}\n'
+    (places.claude / 'settings.json').write_text(original)
+    report = harnesses.setup(places, 'claude-code')
+    plugin = harnesses.claude_marketplace(places) / 'plugins' / 'hermes-hub'
+    hook = json.loads((plugin / 'hooks' / 'hooks.json').read_text())['hooks']['SessionStart'][0]
+    assert hook['matcher'] == 'startup|clear|compact' and '--harness claude-code' in hook['hooks'][0]['command']
+    market = json.loads((harnesses.claude_marketplace(places) / '.claude-plugin' / 'marketplace.json').read_text())
+    assert market['plugins'][0]['source'] == './plugins/hermes-hub' and market['name'] == 'hermes-hub'
+    assert json.loads((places.claude / 'settings.json').read_text())['enabledPlugins']['hermes-hub@hermes-hub']
+    calls = [json.loads(line) for line in (places.claude.parent / 'claude-calls.jsonl').read_text().splitlines()]
+    assert [c[:3] for c in calls] == [['plugin', 'validate', str(plugin)],
+                                      ['plugin', 'marketplace', 'add'], ['plugin', 'install', 'hermes-hub@hermes-hub']]
+    assert len(report['done']) == 3
+    harnesses.setup(places, 'claude-code')  # again: installed afresh, since Claude Code runs its own copy
+    calls = [json.loads(line) for line in (places.claude.parent / 'claude-calls.jsonl').read_text().splitlines()]
+    assert [c[1] for c in calls[3:]] == ['validate', 'uninstall', 'install']
+    (places.claude / 'plugins' / 'cache' / 'hermes-hub' / 'hermes-hub' / '0.1.0').mkdir(parents=True)
+    report = harnesses.undo(places, 'claude-code')
+    assert (places.claude / 'settings.json').read_text() == original
+    assert not (places.claude / 'plugins' / 'known_marketplaces.json').exists()
+    assert not (places.claude / 'plugins' / 'installed_plugins.json').exists()
+    assert not harnesses.claude_marketplace(places).exists()
+    assert not (places.claude / 'plugins' / 'cache' / 'hermes-hub').exists()
+
+
+def test_an_empty_plugin_record_that_was_there_before_is_restored_as_it_was(places):
+    (places.claude / 'plugins').mkdir(parents=True)
+    original = '{"version": 2, "plugins": {}}'
+    (places.claude / 'plugins' / 'installed_plugins.json').write_text(original)
+    harnesses.setup(places, 'claude-code')
+    harnesses.undo(places, 'claude-code')
+    assert (places.claude / 'plugins' / 'installed_plugins.json').read_text() == original
+
+
+def test_antigravity_setup_installs_a_global_plugin_and_undo_takes_it_out(places):
+    report = harnesses.setup(places, 'antigravity')
+    installed = harnesses.agy_installed(places)
+    hooks = json.loads((installed / 'hooks.json').read_text())
+    assert '--harness antigravity' in hooks['hermes-hub']['SessionStart'][0]['command']
+    assert any('Antigravity app' in line for line in report['next'])
+    harnesses.setup(places, 'antigravity')  # again: replaced, not refused
+    harnesses.undo(places, 'antigravity')
+    assert not installed.exists() and not (places.gemini / 'import_manifest.json').exists()
+
+
+def test_antigravity_setup_refuses_a_plugin_folder_that_is_not_the_hubs(places):
+    (harnesses.agy_installed(places)).mkdir(parents=True)
+    with pytest.raises(harnesses.SetupError, match='not from the hub'):
+        harnesses.setup(places, 'antigravity')
+
+
+def test_backups_come_first_and_undo_without_setup_is_refused(places):
+    places.codex.mkdir(parents=True)
+    (places.codex / 'hooks.json').write_text('{"hooks": {}}')
+    report = harnesses.setup(places, 'codex-cli')
+    manifest = json.loads((harnesses.Path(report['backup']) / 'manifest.json').read_text())
+    entry = manifest['files'][str(places.codex / 'hooks.json')]
+    assert entry['existed'] and (harnesses.Path(report['backup']) / 'files' / entry['backup']).read_text() == \
+        '{"hooks": {}}'
+    with pytest.raises(harnesses.SetupError, match='was not set up'):
+        harnesses.undo(places, 'claude-code')
+
+
+def test_invalid_json_is_never_overwritten(places):
+    places.codex.mkdir(parents=True)
+    (places.codex / 'hooks.json').write_text('{broken')
+    with pytest.raises(harnesses.SetupError, match='not valid JSON'):
+        harnesses.setup(places, 'codex-cli')
+    assert (places.codex / 'hooks.json').read_text() == '{broken'
+
+
+def test_the_cli_shows_status_a_dry_run_and_setup(places, capsys):
+    assert cli.run(SimpleNamespace(action='setup', harness='codex', dry_run=True, undo=False), places) == 0
+    assert 'Dry run only' in capsys.readouterr().out and not (places.codex / 'hooks.json').exists()
+    assert cli.run(SimpleNamespace(action='setup', harness='codex', dry_run=False, undo=False), places) == 0
+    assert 'Next, yourself' in capsys.readouterr().out
+    assert cli.run(SimpleNamespace(action='status'), places) == 0
+    out = capsys.readouterr().out
+    assert 'Codex CLI (codex-cli): set up just now' in out and 'Hook: ok' in out
+    assert 'Claude Code (claude-code): not set up' in out
+    assert cli.run(SimpleNamespace(action='setup', harness='codex', dry_run=False, undo=True), places) == 0
+    assert 'taken out' in capsys.readouterr().out
+    assert cli.run(SimpleNamespace(action='undo', harness='codex'), places) == 1

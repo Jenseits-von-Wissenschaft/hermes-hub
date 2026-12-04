@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Stand-in for `claude plugin ...`: writes Claude Code's own records as the real CLI does (2.1.332, checked in a
+scratch CLAUDE_CONFIG_DIR on 2026-12-04)."""
+import json, os, sys
+from pathlib import Path
+
+root = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+args = sys.argv[1:]
+(root.parent / 'claude-calls.jsonl').open('a').write(json.dumps(args) + '\n')
+
+
+def load(path, default):
+    return json.loads(path.read_text()) if path.exists() else default
+
+
+def save(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2))
+
+
+settings, known, installed = root / 'settings.json', root / 'plugins' / 'known_marketplaces.json', root / 'plugins' / 'installed_plugins.json'
+if args[:2] == ['plugin', 'validate']:
+    assert (Path(args[2]) / '.claude-plugin' / 'plugin.json').is_file()
+    print('Validation passed')
+elif args[:3] == ['plugin', 'marketplace', 'add']:
+    source = Path(args[3])
+    name = json.loads((source / '.claude-plugin' / 'marketplace.json').read_text())['name']
+    data = load(settings, {})
+    data.setdefault('extraKnownMarketplaces', {})[name] = {'source': {'source': 'directory', 'path': str(source)}}
+    save(settings, data)
+    data = load(known, {})
+    data[name] = {'source': {'source': 'directory', 'path': str(source)}, 'installLocation': str(source)}
+    save(known, data)
+elif args[:2] == ['plugin', 'install']:
+    data = load(settings, {})
+    data.setdefault('enabledPlugins', {})[args[2]] = True
+    save(settings, data)
+    data = load(installed, {'version': 2, 'plugins': {}})
+    data['plugins'][args[2]] = [{'scope': 'user', 'version': '0.1.0'}]
+    save(installed, data)
+elif args[:2] == ['plugin', 'uninstall']:
+    data = load(settings, {})
+    data.get('enabledPlugins', {}).pop(args[2], None)
+    save(settings, data)
+    data = load(installed, {'version': 2, 'plugins': {}})
+    data['plugins'].pop(args[2], None)
+    save(installed, data)
+elif args[:3] == ['plugin', 'marketplace', 'remove']:
+    data = load(settings, {})
+    data.get('extraKnownMarketplaces', {}).pop(args[3], None)
+    save(settings, data)
+    data = load(known, {})
+    data.pop(args[3], None)
+    save(known, data)
+else:
+    sys.exit(f'stand-in claude: unknown call {args}')

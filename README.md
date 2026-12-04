@@ -1,0 +1,80 @@
+# hermes-hub
+
+Hermes in your own coding sessions. With the hub set up, a new Codex CLI, Claude Code or Antigravity session starts
+with your **Hermes priors**: the working style from `SOUL.md`, your Hermes memory files (`USER.md`, `MEMORY.md`, as
+far as Hermes has them switched on) and a short Hindsight recall for the repository you work in. They are read only.
+
+This is the hub's first stage (HB2 in [docs/ROADMAP.md](docs/ROADMAP.md)). The next stage (HB3) adds a `hermes` MCP
+server for your sessions: recall on demand, the Hermes tools you choose per harness and, with
+[agent-routing](https://github.com/Jenseits-von-Wissenschaft/hermes-routing) installed, its live updates and
+handoff. It also adds a settings page.
+
+## How it works
+
+Each harness runs a session-start hook: `bin/hermes-priors`, a standard-library script. Hermes does not need to be
+running.
+
+- **What the hook reads.** It reads your Hermes home and asks your local Hindsight server for memories about this
+  repository. Recall runs no model, and is left out after 4 seconds.
+- **What it prints.** It prints the block in the form the harness reads:
+  - Codex CLI and Claude Code: `additionalContext`
+  - Antigravity: a system message
+- **When it runs.** On new, cleared and compacted sessions. It never runs on resumed sessions, whose transcript
+  already has the priors.
+- **Routed steps.** It gives nothing to steps that agent-routing runs (`HERMES_ROUTED_STEP`), because those carry
+  their own priors.
+- **It never holds up a session.** Whatever goes wrong, the hook exits 0, at worst with nothing printed.
+- **Log.** Each run leaves one line in `~/.hermes/plugin-data/hermes-hub/priors.jsonl`: the time, the harness, the
+  size and the recall count. The text is never logged.
+
+The block holds about 8,000 characters, or 2,000 tokens. It goes to the model provider of the harness you use, as
+anything in your prompt does. Secret-looking text is masked first.
+
+## Install
+
+```bash
+python3 scripts/install.py            # the plan
+python3 scripts/install.py --apply    # backs up, copies to ~/.hermes/plugins/hermes-hub, enables it
+hermes hub                            # status, the priors' size, each harness
+hermes hub priors                     # the block a session here would get
+```
+
+## Set up a harness
+
+```bash
+hermes hub setup codex --dry-run      # what it would change
+hermes hub setup codex                # backs up, then writes the hook
+hermes hub undo codex                 # back to before
+```
+
+| Harness | What setup writes | Before it works |
+| --- | --- | --- |
+| Codex CLI | A `SessionStart` group in `~/.codex/hooks.json` (`$CODEX_HOME`) | Trust the hook once in Codex: `/hooks`. Codex runs no new or changed hook before you trust it |
+| Claude Code | The plugin `hermes-hub`, from a local marketplace in the hub's data folder. It is installed with `claude plugin marketplace add` and `claude plugin install … --scope user`. `~/.claude/settings.json` gets only Claude Code's own records | Nothing: the next session has the priors. This includes the Claude app's Code tab |
+| Antigravity | The plugin `hermes-hub`, installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: the next conversation has them, in the CLI and in the Antigravity app, which shares that folder |
+
+**Backups.** Before its first change, setup copies every file that it, or the harness's own commands, may change to
+`~/.hermes/backups/hermes-hub-<harness>-<time>/`.
+
+**Undo.** Undo runs the harness's own uninstall, then goes through the files one by one:
+
+- A file setup created is removed.
+- A file that is unchanged apart from the hub's entry is restored from its backup, byte for byte.
+- A file you changed since setup keeps your changes, minus the hub's entry.
+
+Run undo for each harness before you remove the hub, since the hooks need its script.
+
+## Development
+
+```bash
+scripts/check.sh                                                     # tests, plugin doctor, validate
+~/.hermes/hermes-agent/venv/bin/python scripts/live/setup_check.py   # real claude/agy in scratch homes, no model call
+```
+
+`plugin/hermes-hub/hub/harness_kit` is the **master copy** of the harness code that the hub shares with
+agent-routing. Routing carries a pinned copy. To change the kit:
+
+1. Change it here and commit.
+2. Run `scripts/sync-kit.py` in routing, which copies the kit and writes `harness_kit.pin.json`.
+
+Routing's tests fail when its copy drifts from the pin. Neither plugin imports the other.

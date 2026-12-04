@@ -1,0 +1,100 @@
+# hermes-hub roadmap
+
+The hub is step 4 onward of "The settled plan" in agent-routing's
+[docs/ROADMAP.md](https://github.com/Jenseits-von-Wissenschaft/hermes-routing/blob/main/docs/ROADMAP.md) ("Next: the
+Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its stages and decisions continue here.
+
+## Status (2026-12-04)
+
+- **HB2 built (0.1.0).** It has the `hermes-priors` session hook, and `hermes hub setup/undo` for Codex CLI, Claude
+  Code and Antigravity. The harness kit's master copy (0.3.0) lives here. Routing 1.25.1 pins it.
+- **Checks.**
+  - The offline tests pass.
+  - Setup, a second setup and undo with the real `claude` and `agy` in scratch homes return every file byte for byte.
+  - A live session in each harness knew the user (below).
+- **Not done yet: the gate.** The gate needs the user's go-ahead in three places:
+  - installing the hub into `~/.hermes`;
+  - setup on the real `~/.codex`, `~/.claude` and `~/.gemini`;
+  - creating the private GitHub repository.
+
+## Stages
+
+| Stage | Outcome | Gate |
+| --- | --- | --- |
+| **HB2. Priors in the user's own sessions** | `hermes-priors` and `hermes hub setup <harness>` with undo, for Codex CLI, Claude Code and Antigravity; no Hermes process involved | The user opens a session in each, and it knows them; undo restores the backups |
+| **HB3. The hub server** | The gateway serves `hermes` to the user's sessions: recall on demand, the chosen Hermes tools per harness (round 10, 68), and with routing installed its status, updates, handoff and steering of routed steps. A settings page ("Hub") and `hermes hub`: harnesses, tool switches, priors preview, recent calls, off switch | A probe that hub calls never hold the gateway; a live check in one harness |
+| **Step 6. More harnesses** | Kimi Code (`[[hooks]]` and `mcp.json`) and OpenCode (a plugin and `mcp`), then Qwen Code after its sign-in | One live session each |
+| **HB4. Write-back** | After a week of use: a shared bank, banks per repository, or none | The user's decision |
+
+## Decisions carried over (rounds 8–10)
+
+- **A plugin of its own** (round 8). The hub is a separate plugin and repository. It shares one body of harness code
+  with routing (`harness_kit`), and neither plugin imports the other (round 9, 58–59).
+- **First wave** (53, 64). Codex CLI, Claude Code and Antigravity come first; Kimi Code and OpenCode follow.
+- **What the priors hold** (52). SOUL.md's style framed as a preference, not an identity; USER.md; MEMORY.md; and a
+  Hindsight recall that runs no model.
+- **Tools in the user's sessions** (54, 68), from HB3. Every tool can be switched on or off per harness on the
+  settings page. Connected accounts and chat search start off. Three things are never unlocked:
+  - sending as the user;
+  - memory writes, until HB4;
+  - approvals.
+- **Routing in the user's sessions** (61), from HB3. While routing is installed, the hub reaches it only through
+  routing's own `routing_workflow` tool, by Hermes's dispatch. A handoff stays a proposal that the user approves in
+  Hermes by typing. Without routing, the hub stands alone.
+
+## HB2 results (2026-12-04)
+
+### Facts per harness
+
+- **Codex CLI 0.171.0** ([hooks docs](https://learn.chatgpt.com/docs/hooks.md))
+  - **Where hooks live.** `$CODEX_HOME/hooks.json`, or `[hooks]` in `config.toml`. `SessionStart` matchers are
+    `startup`, `resume`, `clear`, `compact` and `fork`.
+  - **Output.** Plain stdout, or `hookSpecificOutput.additionalContext`. `additionalContextLimit` defaults to 2,500
+    tokens, and the hub sets 4,000.
+  - **Trust.** Hooks are on by default (`[features] hooks = false` turns them off). Codex runs a non-managed hook only
+    after the user trusts it in `/hooks`, and asks again whenever the hook changes. `--dangerously-bypass-hook-trust`
+    skips that for one invocation: routing uses it for its own hooks.
+- **Claude Code 2.1.332** ([hooks](https://code.claude.com/docs/en/hooks.md),
+  [plugins](https://code.claude.com/docs/en/plugins/cli-reference.md))
+  - **Output.** `SessionStart` takes plain stdout or `additionalContext`, each capped at 10,000 characters. Above
+    the cap, the output is saved to a file and only a preview is shown, so the hub keeps its block under 9,000.
+  - **Plugins.** A plugin's `hooks/hooks.json` loads by itself. `claude plugin marketplace add <dir>` and
+    `claude plugin install <name>@<marketplace> --scope user` write `extraKnownMarketplaces` and `enabledPlugins` in
+    `settings.json`, plus `plugins/known_marketplaces.json` and `plugins/installed_plugins.json`.
+  - **The plugin cache.** Claude Code **copies** the plugin to `plugins/cache/<marketplace>/<plugin>/<version>/` even
+    from a local directory, so setup reinstalls when the hook changes.
+  - **Uninstall leftovers.** Uninstall leaves `{"version": 2, "plugins": {}}` and marks the cache orphaned. Undo
+    removes both when setup created them.
+  - **Testing.** `CLAUDE_CONFIG_DIR` moves all of it, which makes a scratch test possible.
+  - **Routed steps** run with `--setting-sources project,local`, so user plugins stay out of them.
+- **Antigravity CLI 1.5.24** (docs built into the binary)
+  - **Global plugins.** They live in `~/.gemini/config/plugins/<name>/`, which the Antigravity app shares.
+    `agy plugin install <dir>` copies the plugin there and records it in `import_manifest.json`. Uninstall removes
+    the folder and returns the manifest to `{"imports": null}`.
+  - **Hooks.** `hooks.json` is keyed by hook name. `SessionStart` is a flat list of handlers. Commands run through
+    `sh -c` in the plugin folder, with the agy process's environment, which a probe confirmed.
+  - **Hook input.** `SessionStart` input includes `cwd`, `workspacePaths` and `lastUserInput`, the first prompt.
+  - **Output.** `{"injectSteps": [{"systemMessage": {"systemMessage": "…"}}]}`. A probe on Dec 4 showed the model
+    receives it: a workspace plugin's word came back in the answer.
+  - **History leftovers.** `agy conversations clean` deletes the conversation but leaves its transcript logs in
+    `~/.gemini/antigravity-cli/brain/<id>/`. Routing 1.25.1 removes them for its routed steps.
+- **Hindsight.** Recall on the local server takes 2.3–2.7 s, so the session hook waits 4 s, not the 2 s first planned.
+  macOS's `/usr/bin/python3` (3.9) has no PyYAML, so the kit now reads Hermes's config without it.
+
+### Live checks
+
+All three ran from the hermes-routing repository with the user's real priors (7,965–8,020 characters, 7–8 memories
+recalled in 2.5–3.3 s), and each asked the same question. They used the configs setup writes, outside the user's own
+config:
+
+- Codex: a scratch `CODEX_HOME` holding the `hooks.json` that setup writes, with `auth.json` linked as routing does.
+- Claude Code: the generated plugin, loaded with `--plugin-dir`.
+- Antigravity: the generated plugin, as a workspace plugin in a scratch repository.
+
+| Harness | Model | Time | Input (cached) | Output | Knew the user |
+| --- | --- | --- | --- | --- | --- |
+| Codex CLI | gpt-6.1-sol, low | 8.6 s | 17,257 (12,288) | 88 | Style, a repository rule, a recalled memory |
+| Claude Code | Haiku | 8.6 s | 42,987 (21,425) | 530 ($0.005) | Style, a repository rule, a recalled memory |
+| Antigravity | gemini-4-carbon, low | 11.9 s | 11,928 (0) | 121 | Style, a recalled memory |
+
+An Antigravity run with `HERMES_ROUTED_STEP` set got no priors. The hook logged "skipped: a routed step".
