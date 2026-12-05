@@ -176,7 +176,7 @@ def test_the_session_hook_runs_on_the_system_python_without_pyyaml(tmp_path, hin
     repo = tmp_path / 'hermes-hub'
     (repo / '.git').mkdir(parents=True)
     done = subprocess.run(['/usr/bin/python3', '-I', str(PLUGIN / 'hub' / 'priors_cli.py'), '--harness',
-                           'claude-code', '--home', str(home)], input=json.dumps({'cwd': str(repo)}),
+                           'claude-code', '--mode', 'always', '--home', str(home)], input=json.dumps({'cwd': str(repo)}),
                           capture_output=True, text=True, timeout=30)
     assert done.returncode == 0, done.stderr
     text = json.loads(done.stdout)['hookSpecificOutput']['additionalContext']

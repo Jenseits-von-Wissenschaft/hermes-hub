@@ -43,7 +43,14 @@ def load(home):
 
 
 def is_on(home, session):
-    return bool(session) and session in load(home)
+    entry = load(home).get(session) if session else None
+    return bool(entry) and not entry.get('stopped')
+
+
+def stopped(home, session):
+    """Whether the user turned the hub off in this session ("stop using my Hermes hub")."""
+    entry = load(home).get(session) if session else None
+    return bool(entry and entry.get('stopped'))
 
 
 def process_of(pid):
@@ -78,6 +85,16 @@ def harness_process(harness, pid=None):
 
 def turn_on(home, session, *, harness, cwd, process=None, now=None):
     """Record that the user turned the hub on in this session (the newest ``KEEP``, for ``DAYS``)."""
+    _record(home, session, harness=harness, cwd=cwd, process=process, now=now)
+
+
+def turn_off(home, session, *, harness, cwd, process=None, now=None):
+    """Record that the user turned the hub off in this session: it stays off, under Always too, until they ask
+    for it again."""
+    _record(home, session, harness=harness, cwd=cwd, process=process, now=now, stopped=True)
+
+
+def _record(home, session, *, harness, cwd, process=None, now=None, stopped=False):
     if not session:
         return
     now = now or time.time()
@@ -85,6 +102,8 @@ def turn_on(home, session, *, harness, cwd, process=None, now=None):
     entry = {'at': round(now, 3), 'harness': harness, 'cwd': str(cwd)[:300]}
     if process:
         entry['process'] = process
+    if stopped:
+        entry['stopped'] = True
     found[session] = entry
     kept = dict(sorted(found.items(), key=lambda item: item[1]['at'])[-KEEP:])
     target = path(home)
@@ -103,8 +122,10 @@ def on_for_process(home, harness, process):
 
 
 def entry_for_process(home, harness, process):
-    """The newest session the user turned the hub on in that runs in this harness process, or None."""
+    """The newest session the user turned the hub on in that runs in this harness process, or None (also when the
+    newest one there was turned off)."""
     if not process:
         return None
     found = [entry for entry in load(home).values() if entry.get('harness') == harness and entry.get('process') == process]
-    return max(found, key=lambda entry: float(entry.get('at') or 0)) if found else None
+    newest = max(found, key=lambda entry: float(entry.get('at') or 0)) if found else None
+    return None if not newest or newest.get('stopped') else newest

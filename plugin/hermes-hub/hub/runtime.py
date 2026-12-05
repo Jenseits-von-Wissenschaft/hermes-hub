@@ -5,22 +5,58 @@ process (``gateway.run`` loaded, as Hermes itself tells), never in a Kanban work
 It serves every harness the hub knows, set up or not, so a harness set up later needs no restart. The plugin's
 ``serving`` setting (Settings → Plugins, or ``hermes plugins config hermes-hub``) is read on each call: off, calls
 are refused at once. The switches that say which Hermes tools each harness gets (``tools_<harness>``,
-``switches.py``) are read on each call too. Whatever goes wrong here is logged and never stops the gateway or the plugin.
+``switches.py``) are read on each call too, and so is each harness's choice (``use_<harness>``, ``use.py``: off, ask
+or always). The hooks cannot read config.yaml, so a ``Mirror`` copies the choices into ``use.json`` every few
+seconds. Whatever goes wrong here is logged and never stops the gateway or the plugin.
 """
 import json
 import logging
 import os
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
-from . import harnesses, serve, switches
+from . import harnesses, serve, switches, use
 from .harness_kit import context
 from .harness_kit import server as kit
 
 log = logging.getLogger(__name__)
 STATUS = 'status.json'
+MIRROR_SECONDS = 3  # how soon the hooks see a choice changed in Settings or on the Hub page
+
+
+class Mirror:
+    """Copies each harness's choice from the plugin settings into ``use.json``, for the hooks."""
+
+    def __init__(self, home, setting, seconds=MIRROR_SECONDS):
+        self.home, self.setting, self.seconds = Path(home), setting, seconds
+        self.stopped = threading.Event()
+        self.thread = None
+
+    def once(self):
+        """Write ``use.json`` when the settings say something else; returns whether it wrote."""
+        found = use.from_settings(self.home, harnesses.HARNESSES, self.setting)
+        if found != use.read(self.home):
+            return use.write(self.home, found)
+        return False
+
+    def _run(self):
+        while not self.stopped.is_set():
+            try:
+                self.once()
+            except Exception:
+                log.debug('hermes-hub: copying the choices failed', exc_info=True)
+            self.stopped.wait(self.seconds)
+
+    def start(self):
+        self.thread = threading.Thread(target=self._run, name='hermes-hub-choices', daemon=True)
+        self.thread.start()
+        return self
+
+    def stop(self):
+        self.stopped.set()
 
 
 def in_gateway(environ=None, modules=None):
@@ -81,8 +117,17 @@ def start(ctx, home=None, *, environ=None, modules=None):
                 return switches.clean(ctx.get_config(switches.key(harness), []))
             except Exception:
                 return []
-        service = serve.Service(home, harnesses.HARNESSES, serving=serving, switched=switched).start()
+
+        def setting(key):
+            return ctx.get_config(key, None)
+
+        def choice(harness):
+            return use.from_settings(home, [harness], setting)[harness]
+        service = serve.Service(home, harnesses.HARNESSES, serving=serving, switched=switched,
+                                choice=choice).start()
         ctx.on_unload(service.stop)
+        mirror = Mirror(home, setting).start()
+        ctx.on_unload(mirror.stop)
         status_path(home).write_text(json.dumps({'pid': os.getpid(), 'at': round(time.time(), 3),
                                                  'harnesses': list(service.bridges)}))
         return service

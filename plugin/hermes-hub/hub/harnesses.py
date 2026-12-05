@@ -6,13 +6,12 @@
 | Claude Code | the plugin ``hermes-hub`` from a local marketplace in the hub's data folder, installed at user scope with Claude Code's own ``claude plugin`` commands (Claude Code keeps its own copy in ``plugins/cache``), so ``settings.json`` gets only Claude Code's own records | the next session |
 | Antigravity | the plugin ``hermes-hub``, installed with ``agy plugin install`` into ``~/.gemini/config/plugins`` | the next conversation, in the CLI and in the Antigravity app, which shares that folder |
 
-The hooks run ``bin/hermes-priors`` (``priors_cli.py``), in one of two modes (``--mode``, kept in ``setup.json``):
-
-- **ask** (the default from 0.2.0): a prompt hook (Codex CLI and Claude Code ``UserPromptSubmit``, Antigravity
-  ``PreInvocation``) that gives the priors only once the user asks for the hub ("use my Hermes hub"), plus, for
-  Codex CLI and Claude Code, a ``compact`` session-start hook that gives them again to the sessions the user turned
-  the hub on in;
-- **always**: a session-start hook on new, cleared and compacted sessions, never on resumed ones.
+The hooks run ``bin/hermes-priors`` (``priors_cli.py``). From 0.7.0 setup installs both, with no mode in their
+commands: a session-start hook (new, cleared and compacted sessions, never resumed ones) and a prompt hook (Codex CLI
+and Claude Code ``UserPromptSubmit``, Antigravity ``PreInvocation``). Each run goes by the harness's choice (``use.py``:
+Off, When I ask or Always), so changing it never touches the harness again: no setup, no Codex re-trust. Setup's
+``--mode`` (ask or always) sets that choice and is kept in ``setup.json``; hooks set up by 0.2.0 to 0.6.0 named
+their mode and had one hook only, so they need setup once more for every choice to apply (``status``: ``hooks``).
 
 Backups: before its first change to a harness, setup copies every file it or the harness's own commands may change
 to ``<home>/backups/hermes-hub-<harness>-<time>/`` with a manifest, and ``setup.json`` in the hub's data folder
@@ -36,14 +35,14 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import NAME, VERSION
+from . import NAME, VERSION, use
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 DATA = Path('plugin-data') / NAME
 MARK = f'/{NAME}/bin/hermes-priors'  # how the hub's own hook entries are recognized
 HOOK_SECONDS = 15
 SESSION_MATCHER = 'startup|clear|compact'  # resumed sessions have the priors in their transcript
-ASK_MATCHER = 'compact'  # ask mode: the sessions the hub is on in get the priors again after a compaction
+HOOKS = 2  # the hooks' generation in setup.json: 2 = both hooks, no mode in their commands (0.7.0)
 MODES = ('ask', 'always')
 DEFAULT_MODE = 'ask'
 CODEX_CONTEXT_TOKENS = 4000  # Codex's default additionalContextLimit is 2,500 tokens; the priors are about 2,000
@@ -60,6 +59,8 @@ BINARIES = {'codex-cli': 'codex', 'claude-code': 'claude', 'antigravity': 'agy'}
 DESCRIPTION = "Hermes hub: the user's working style and Hermes memory in their own sessions (read only)."
 WHEN = {'ask': 'when you ask for it in a prompt ("use my Hermes hub")',
         'always': 'at the start of every new, cleared or compacted session'}
+BOTH = ('its hooks give the Hermes priors as the harness\'s choice says (Off, When I ask or Always: hermes hub use), '
+        'and change with it at once')
 
 
 class SetupError(Exception):
@@ -110,13 +111,12 @@ class Places:
         """The ``hermes`` MCP server entry: the hub's launcher of the kit's proxy, with the harness's spec."""
         return {'command': str(self.plugin_dir / 'bin' / 'hermes-tools'), 'args': [str(self.spec(harness))]}
 
-    def hook_command(self, harness, mode='always', event='session'):
-        """The hook's command line. Antigravity's runs through ``sh -c`` and must print JSON whatever happens, so
-        its command prints ``{}`` should the hub's script be gone (removed without ``undo``)."""
+    def hook_command(self, harness, event='session'):
+        """The hook's command line, with no mode: the script reads the harness's choice when it runs. Antigravity's
+        runs through ``sh -c`` and must print JSON whatever happens, so its command prints ``{}`` should the hub's
+        script be gone (removed without ``undo``)."""
         launcher = str(self.plugin_dir / 'bin' / 'hermes-priors')
         parts = [launcher, '--harness', harness]
-        if mode == 'ask':
-            parts += ['--mode', 'ask']
         if event == 'prompt':
             parts += ['--event', 'prompt']
         if self.home.resolve() != (self.user / '.hermes').resolve():
@@ -285,19 +285,16 @@ def _ours(group):
                                            if isinstance(hook, dict))
 
 
-def _codex_hook(places, mode, event, status):
-    return {'type': 'command', 'command': places.hook_command('codex-cli', mode, event), 'timeout': HOOK_SECONDS,
+def _codex_hook(places, event, status):
+    return {'type': 'command', 'command': places.hook_command('codex-cli', event), 'timeout': HOOK_SECONDS,
             'statusMessage': status, 'additionalContextLimit': CODEX_CONTEXT_TOKENS}
 
 
-def codex_groups(places, mode='always'):
+def codex_groups(places):
     """The hub's hook groups by event. ``UserPromptSubmit`` takes no matcher."""
-    if mode == 'ask':
-        return {'UserPromptSubmit': {'hooks': [_codex_hook(places, mode, 'prompt', 'Hermes hub')]},
-                'SessionStart': {'matcher': ASK_MATCHER,
-                                 'hooks': [_codex_hook(places, mode, 'session', 'Loading Hermes priors')]}}
-    return {'SessionStart': {'matcher': SESSION_MATCHER,
-                             'hooks': [_codex_hook(places, mode, 'session', 'Loading Hermes priors')]}}
+    return {'UserPromptSubmit': {'hooks': [_codex_hook(places, 'prompt', 'Hermes hub')]},
+            'SessionStart': {'matcher': SESSION_MATCHER,
+                             'hooks': [_codex_hook(places, 'session', 'Loading Hermes priors')]}}
 
 
 def codex_group(places):
@@ -373,16 +370,12 @@ def codex_setup(places, mode='always'):
         if not isinstance(hooks.get(event, []), list):
             raise SetupError(f'{path}: hooks.{event} is not a list')
     _codex_clean(data)
-    for event, group in codex_groups(places, mode).items():
+    for event, group in codex_groups(places).items():
         hooks.setdefault(event, []).append(group)
     _write_json(path, data)
     served = codex_add_server(places)
-    if mode == 'ask':
-        done = [f'{path}: a UserPromptSubmit hook that gives the Hermes priors once you ask for your hub in a prompt '
-                '("use my Hermes hub"), and a SessionStart hook (compact) that gives them again to those sessions']
-    else:
-        done = [f'{path}: a SessionStart hook that runs hermes-priors on new, cleared and compacted sessions']
-    done.append(served)
+    done = [f'{path}: a UserPromptSubmit and a SessionStart hook (new, cleared and compacted sessions); {BOTH}',
+            served]
     after = ['Open Codex once and trust the hooks: /hooks, then trust each "hermes-priors" hook. Codex runs no new '
              'or changed hook before you trust it, and asks again whenever a hook changes.']
     if _codex_hooks_off(places):
@@ -408,17 +401,14 @@ def claude_marketplace(places):
     return places.data / 'claude-marketplace'
 
 
-def claude_hooks(places, mode='always'):
+def claude_hooks(places):
     def hook(event):
-        return [{'type': 'command', 'command': places.hook_command('claude-code', mode, event),
-                 'timeout': HOOK_SECONDS}]
-    if mode == 'ask':
-        return {'UserPromptSubmit': [{'hooks': hook('prompt')}],
-                'SessionStart': [{'matcher': ASK_MATCHER, 'hooks': hook('session')}]}
-    return {'SessionStart': [{'matcher': SESSION_MATCHER, 'hooks': hook('session')}]}
+        return [{'type': 'command', 'command': places.hook_command('claude-code', event), 'timeout': HOOK_SECONDS}]
+    return {'UserPromptSubmit': [{'hooks': hook('prompt')}],
+            'SessionStart': [{'matcher': SESSION_MATCHER, 'hooks': hook('session')}]}
 
 
-def claude_write_plugin(places, mode='always'):
+def claude_write_plugin(places):
     """The local marketplace with the hub's Claude Code plugin; Claude Code copies it to its cache on install."""
     root = claude_marketplace(places)
     plugin = root / 'plugins' / NAME
@@ -427,7 +417,7 @@ def claude_write_plugin(places, mode='always'):
         'plugins': [{'name': NAME, 'source': f'./plugins/{NAME}', 'description': DESCRIPTION, 'version': VERSION}]})
     _write_json(plugin / '.claude-plugin' / 'plugin.json', {
         'name': NAME, 'version': VERSION, 'description': DESCRIPTION, 'author': {'name': 'Hermes hub'}})
-    _write_json(plugin / 'hooks' / 'hooks.json', {'description': DESCRIPTION, 'hooks': claude_hooks(places, mode)})
+    _write_json(plugin / 'hooks' / 'hooks.json', {'description': DESCRIPTION, 'hooks': claude_hooks(places)})
     _write_json(plugin / '.mcp.json', {'mcpServers': {SERVER: places.tools_server('claude-code')}})
     return plugin
 
@@ -466,10 +456,10 @@ def claude_setup(places, mode='always'):
     binary = places.binary('claude-code')
     if not binary:
         raise SetupError('Claude Code (`claude`) is not installed or not on PATH')
-    plugin = claude_write_plugin(places, mode)
+    plugin = claude_write_plugin(places)
     _must(places, [binary, 'plugin', 'validate', str(plugin)], 'checking the plugin')
-    done = [f'{claude_marketplace(places)}: a local marketplace with the plugin {NAME} (its hooks give the Hermes '
-            f'priors {WHEN[mode]}; its MCP server "{SERVER}" the hub\'s tools)']
+    done = [f'{claude_marketplace(places)}: a local marketplace with the plugin {NAME} ({BOTH}; its MCP server '
+            f'"{SERVER}" the hub\'s tools)']
     if not _claude_known(places):
         _must(places, [binary, 'plugin', 'marketplace', 'add', str(claude_marketplace(places)), '--scope', 'user'],
               'adding the marketplace')
@@ -510,18 +500,18 @@ def agy_installed(places):
     return places.gemini / 'plugins' / NAME
 
 
-def agy_hooks(places, mode='always'):
-    """Ask mode: ``PreInvocation`` (before each model call; the script acts on a turn's first). Antigravity has no
-    session-start hook on compaction, and keeps injected system messages in the conversation."""
-    event, kind = ('PreInvocation', 'prompt') if mode == 'ask' else ('SessionStart', 'session')
-    return {NAME: {event: [{'type': 'command', 'command': places.hook_command('antigravity', mode, kind),
-                            'timeout': HOOK_SECONDS}]}}
+def agy_hooks(places):
+    """``PreInvocation`` (before each model call; the script acts on a turn's first) and ``SessionStart``.
+    Antigravity has no session-start hook on compaction, and keeps injected system messages in the conversation."""
+    def hook(kind):
+        return [{'type': 'command', 'command': places.hook_command('antigravity', kind), 'timeout': HOOK_SECONDS}]
+    return {NAME: {'PreInvocation': hook('prompt'), 'SessionStart': hook('session')}}
 
 
-def agy_write_plugin(places, mode='always'):
+def agy_write_plugin(places):
     folder = agy_source(places)
     _write_json(folder / 'plugin.json', {'name': NAME, 'version': VERSION, 'description': DESCRIPTION})
-    _write_json(folder / 'hooks.json', agy_hooks(places, mode))
+    _write_json(folder / 'hooks.json', agy_hooks(places))
     _write_json(folder / 'mcp_config.json', {'mcpServers': {SERVER: places.tools_server('antigravity')}})
     return folder
 
@@ -548,7 +538,7 @@ def agy_setup(places, *, ours=False, mode='always'):
         raise SetupError('Antigravity CLI (`agy`) is not installed or not on PATH')
     if agy_installed(places).exists() and not ours:
         raise SetupError(f'{agy_installed(places)} exists and is not from the hub: move it away first')
-    source = agy_write_plugin(places, mode)
+    source = agy_write_plugin(places)
     _must(places, [binary, 'plugin', 'validate', str(source)], 'checking the plugin')
     if agy_installed(places).exists():
         _must(places, [binary, 'plugin', 'uninstall', NAME], 'replacing the earlier copy')
@@ -557,8 +547,7 @@ def agy_setup(places, *, ours=False, mode='always'):
         raise SetupError(f'agy plugin install reported success, but {agy_installed(places)} has no hooks.json')
     first = ('In a new Antigravity conversation, ask for it: "use my Hermes hub".' if mode == 'ask' else
              'Start a new Antigravity conversation: it begins with the Hermes priors.')
-    return ([f'agy plugin install {source} → {agy_installed(places)} (its hook gives the Hermes priors '
-             f'{WHEN[mode]})'],
+    return ([f'agy plugin install {source} → {agy_installed(places)} ({BOTH})'],
             [first + ' The Antigravity app shares ~/.gemini/config, so its conversations work the same way.'])
 
 
@@ -591,27 +580,28 @@ def plan(places, harness, mode=None):
     lines = [f"Back up to {places.home / 'backups'}/{NAME}-{harness}-<time>/: "
              + ', '.join(str(p) for p in FILES[harness](places))
              if not record else f"Keep the first backup ({record['backup']})",
-             f'Mode: {mode}, the priors {WHEN[mode]}']
+             f'Choice: {use.LABELS[mode]}, the priors {WHEN[mode]} (hermes hub use changes it at once, later)']
     if harness == 'codex-cli':
-        lines += [f"Put in {places.codex / 'hooks.json'}: {json.dumps(codex_groups(places, mode))}",
+        lines += [f"Put in {places.codex / 'hooks.json'}: {json.dumps(codex_groups(places))}",
                   f"Add to {places.codex / 'config.toml'}:\n{codex_toml_block(places)}"]
     elif harness == 'claude-code':
         lines += [f'Write the local marketplace {claude_marketplace(places)} (plugin {NAME}, hooks: '
-                  f'{json.dumps(claude_hooks(places, mode))})',
+                  f'{json.dumps(claude_hooks(places))})',
                   f'claude plugin marketplace add {claude_marketplace(places)} --scope user',
                   f'claude plugin install {CLAUDE_ID} --scope user']
     else:
-        lines += [f'Write the plugin {agy_source(places)} (hooks: {json.dumps(agy_hooks(places, mode))})',
+        lines += [f'Write the plugin {agy_source(places)} (hooks: {json.dumps(agy_hooks(places))})',
                   f'agy plugin install {agy_source(places)} → {agy_installed(places)}']
     return lines
 
 
 def setup(places, harness, mode=None):
-    """Set the hooks up in ``mode``: the one set up before, else ask. Returns {'harness', 'mode', 'backup', 'done',
-    'next'}."""
+    """Set the hooks up; ``mode`` (ask or always), when given, becomes the harness's choice, else the choice stays.
+    Returns {'harness', 'mode', 'backup', 'done', 'next'}."""
     harness = canonical(harness)
     state = load_state(places.home)
     record = state.get(harness)
+    chosen = mode
     mode = mode_of(mode or (record or {}).get('mode'))
     if record is None:
         folder, files = _backup(places, harness, FILES[harness](places))
@@ -631,7 +621,9 @@ def setup(places, harness, mode=None):
             done, after = claude_setup(places, mode)
         else:
             done, after = agy_setup(places, ours='installed' in record, mode=mode)
-        record['mode'] = mode
+        record['mode'], record['hooks'] = mode, HOOKS
+        if chosen or harness not in use.read(places.home):
+            use.set_one(places.home, harness, mode)
     finally:
         for path, entry in record['files'].items():
             entry['after'] = _file_digest(path)
@@ -674,6 +666,8 @@ def status(places):
         found.append({'harness': harness, 'label': LABELS[harness], 'installed': bool(places.binary(harness)),
                       'set_up': bool(record), 'at': record.get('updated') or record.get('at'),
                       'mode': (record.get('mode') or 'always') if record else None,
+                      'choice': use.choice(places.home, harness) if record else None,
+                      'hooks_current': record.get('hooks') == HOOKS if record else None,
                       'entry_present': present, 'backup': record.get('backup'),
                       'plugin_dir': record.get('plugin_dir')})
     return found

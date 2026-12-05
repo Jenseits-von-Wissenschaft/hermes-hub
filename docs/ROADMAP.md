@@ -6,8 +6,9 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-04)
 
-- **Slice 4 design settled (Dec 4).** One Off · When I ask · Always control per harness, which applies at once
-  without touching the harness; Off keeps the `hermes` server listed. See "Slice 4 design" below. Not built yet.
+- **Slice 4 part 1 built (0.7.0).** Off, When I ask or Always per harness (`hermes hub use`, a dropdown under
+  Settings → Plugins), applied at once; hooks with no mode; "stop using my Hermes hub" for one session. The desktop
+  Hub page with the segmented control is part 2. See "Slice 4 design" below.
 - **HB3 slice 3 (0.6.0 with routing 1.26.0).** `hermes_routing` shows routed work (status, updates) and proposes
   handoffs, all through routing's `routing_workflow`. A handoff starts only with the user's typed
   `/routing handoff <id>`, which runs as `/routing start` (the user's choice). Steering is not started (below).
@@ -392,6 +393,19 @@ Say "use my Hermes hub" in a session to bring Hermes in.
    switch.
 2. **Off keeps the server listed.** "yes" to keeping `hermes` in the harness when it is Off, so switching back is
    instant and needs no harness config change.
+
+### Built (0.7.0)
+
+- `use.py`: the choice per harness. The plugin settings `use_<harness>` (str, choices `off`, `ask`, `always`; Hermes
+  renders them as a dropdown) are the source; the gateway's `Mirror` copies them into `use.json` every 3 seconds when
+  they differ, and `hermes hub use` writes both. A hook goes by `use.json`, then the `--mode` an older hook names,
+  then `setup.json`, then ask. YAML reads a bare `off` as false, so false counts as off.
+- Setup installs both hooks with no mode (`hooks: 2` in `setup.json`). A harness set up earlier keeps working under
+  Off and When I ask until it is set up again; `hermes hub` and `hermes hub use` say so.
+- The server refuses every call from a harness set to Off ("off-harness" in `calls.jsonl`), before the session gate.
+- `sessions.json` marks a session the user stopped (`stopped`); it is not on for the server, and Always does not
+  turn it back on after a compaction. Asking again turns it on.
+- 77 tests (9 new in `tests/test_use.py`).
 
 ## On request (0.2.0, 2026-12-04)
 

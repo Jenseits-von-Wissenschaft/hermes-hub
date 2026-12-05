@@ -4,10 +4,13 @@
     hermes hub priors [--cwd DIR] [--prompt TEXT]
     hermes hub setup <harness> [--mode ask|always] [--dry-run] [--undo]
     hermes hub undo <harness>
+    hermes hub use [<harness> off|ask|always]
     hermes hub tools [<harness> on|off <tool|toolset|connections> ...]
 
-Modes: ask (the default) gives the priors only once you ask for your hub in a prompt ("use my Hermes hub"), for
-the rest of that session; always gives them to every new session.
+Each harness's choice (0.7.0): off (sessions get nothing), ask (the default: the priors and tools once you say "use
+my Hermes hub" in a session, for the rest of it) or always (every new session starts with them). It applies at once,
+with no setup and no restart; "stop using my Hermes hub" turns the hub off for the rest of one session. The same
+choice is on Settings → Plugins → hermes-hub.
 
 Harnesses: codex-cli (codex), claude-code (claude), antigravity (agy). Tools: each session the hub is on in gets
 ``hermes_recall``, and through ``hermes_tool`` the Hermes tools switched on for its harness (none at first). The same
@@ -19,7 +22,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import VERSION, harnesses, priors_cli, runtime, serve, sessions, switches
+from . import VERSION, harnesses, priors_cli, runtime, serve, sessions, switches, use
 from .harness_kit import context, priors
 
 
@@ -35,7 +38,7 @@ def _ago(at):
 
 def hook_check(places):
     """Whether the hook command runs here and prints what a harness reads (no recall, no log line)."""
-    command = [str(places.plugin_dir / 'bin' / 'hermes-priors'), '--harness', 'codex-cli', '--no-log']
+    command = [str(places.plugin_dir / 'bin' / 'hermes-priors'), '--harness', 'codex-cli', '--check']
     if places.home.resolve() != (places.user / '.hermes').resolve():
         command += ['--home', str(places.home)]
     try:
@@ -53,7 +56,7 @@ def hook_check(places):
 def serving_text(places):
     """Whether the gateway serves the hub's tools now, and how many sessions are on."""
     found = runtime.read_status(places.home)
-    on = len(sessions.load(places.home))
+    on = sum(1 for entry in sessions.load(places.home).values() if not entry.get('stopped'))
     if found and runtime._alive(found.get('pid')):
         return (f"Tools for your sessions (hermes_recall, hermes_tool, hermes_routing): served by the gateway (pid {found['pid']}, since "
                 f"{_ago(found.get('at'))}); {on} session{'s' * (on != 1)} turned on. Off switch: Settings → Plugins → "
@@ -94,8 +97,10 @@ def status_text(places):
     runs = priors_cli.recent(places.home, 300)
     for item in harnesses.status(places):
         if item['set_up']:
-            state = f"set up {_ago(item['at'])}, " + ('on request ("use my Hermes hub")' if item['mode'] == 'ask'
-                                                       else 'at every session start')
+            state = f"set up {_ago(item['at'])}, {use.LABELS[item['choice']]}: {use.MEANING[item['choice']]}"
+            if not item['hooks_current']:
+                state += (f"; its hooks are from hub 0.6.0 or earlier: hermes hub setup {item['harness']} once more "
+                          "so every choice applies")
             if item['entry_present'] is not True:
                 state += ", but the hub's entry is missing from its config: run setup again"
         else:
@@ -117,8 +122,9 @@ def status_text(places):
         called = calls_text(places, item['harness'])
         if called:
             lines.append(called)
-    lines += ['', 'Set one up: hermes hub setup <harness> [--mode ask|always] (--dry-run shows the plan first); take '
-                  'it out again: hermes hub undo <harness>. Preview: hermes hub priors.']
+    lines += ['', 'Choose: hermes hub use <harness> off|ask|always (at once). Set one up: hermes hub setup <harness> '
+                  '(--dry-run shows the plan first); take it out again: hermes hub undo <harness>. Preview: hermes '
+                  'hub priors.']
     return '\n'.join(lines)
 
 
@@ -184,6 +190,45 @@ def switch_tools(places, ctx, harness, verb, names):
     return 0, text
 
 
+def use_text(places):
+    """Each harness's choice."""
+    state = {item['harness']: item for item in harnesses.status(places)}
+    lines = ['Whether each harness uses your Hermes hub (hermes hub use <harness> off|ask|always):', '']
+    for harness in harnesses.HARNESSES:
+        item = state[harness]
+        if not item['set_up']:
+            lines.append(f"- {harnesses.LABELS[harness]} ({harness}): not set up (hermes hub setup {harness})")
+            continue
+        choice = item['choice']
+        line = f"- {harnesses.LABELS[harness]} ({harness}): {use.LABELS[choice]}, {use.MEANING[choice]}"
+        if not item['hooks_current']:
+            line += f"; set up again for every choice to apply (hermes hub setup {harness})"
+        lines.append(line)
+    return '\n'.join(lines)
+
+
+def set_use(places, ctx, harness, choice):
+    """Set a harness's choice: (exit code, text). The plugin setting and ``use.json`` both, so the hooks follow
+    at once."""
+    try:
+        harness = harnesses.canonical(harness)
+    except harnesses.SetupError:
+        return 2, f'hermes hub use: the harness is one of {", ".join(harnesses.HARNESSES)}'
+    choice = use.clean(choice)
+    if not choice:
+        return 2, 'usage: hermes hub use <harness> off|ask|always'
+    ctx.set_config(use.key(harness), choice)
+    use.set_one(places.home, harness, choice)
+    text = f"{harnesses.LABELS[harness]}: {use.LABELS[choice]}, {use.MEANING[choice]}. Applies to new prompts and sessions."
+    record = harnesses.load_state(places.home).get(harness)
+    if record is None:
+        text += f'\nNot set up yet: hermes hub setup {harness}.'
+    elif record.get('hooks') != harnesses.HOOKS:
+        text += (f'\nIts hooks are from hub 0.6.0 or earlier: hermes hub setup {harness} once more, so this applies '
+                 'fully.')
+    return 0, text
+
+
 def priors_text(places, cwd=None, prompt=''):
     focus = priors.focus_for(cwd or os.getcwd(), prompt)
     started = time.time()
@@ -196,7 +241,8 @@ def priors_text(places, cwd=None, prompt=''):
 
 
 def report_text(report, *, undo=False):
-    lines = [f"{harnesses.LABELS[report['harness']]}: " + ('taken out' if undo else f"set up, mode {report['mode']}"),
+    lines = [f"{harnesses.LABELS[report['harness']]}: " + ('taken out' if undo else
+                                                          f"set up, {use.LABELS[report['mode']]}"),
              *[f'- {line}' for line in report['done']], f"Backup: {report['backup']}"]
     if report.get('next'):
         lines += ['', 'Next, yourself:', *[f'- {line}' for line in report['next']]]
@@ -223,7 +269,22 @@ def run(args, places=None, ctx=None):
             elif undoing:
                 print(report_text(harnesses.undo(places, args.harness), undo=True))
             else:
-                print(report_text(harnesses.setup(places, args.harness, mode)))
+                report = harnesses.setup(places, args.harness, mode)
+                if mode and ctx is not None:  # the setting too, or the gateway would copy the old one back
+                    ctx.set_config(use.key(report['harness']), report['mode'])
+                print(report_text(report))
+        elif action == 'use':
+            harness = getattr(args, 'harness', None)
+            if not harness:
+                print(use_text(places))
+                return 0
+            if ctx is None:
+                print('hermes hub use: run it as hermes hub use')
+                return 2
+            rest = list(getattr(args, 'rest', None) or [])
+            code, text = set_use(places, ctx, harness, rest[0] if rest else '')
+            print(text)
+            return code
         elif action == 'tools':
             if ctx is None:
                 print('hermes hub tools: run it as hermes hub tools')
@@ -246,11 +307,13 @@ def run(args, places=None, ctx=None):
 
 
 def setup_parser(parser):
-    parser.add_argument('action', nargs='?', choices=('status', 'priors', 'setup', 'undo', 'tools'), default='status')
-    parser.add_argument('harness', nargs='?', help='setup/undo/tools: codex-cli, claude-code or antigravity')
-    parser.add_argument('rest', nargs='*', help='tools: on|off, then tool, toolset or connections names')
-    parser.add_argument('--mode', choices=harnesses.MODES, help='setup: ask (default: priors once you ask for your '
-                        'hub in a prompt) or always (every session start)')
+    parser.add_argument('action', nargs='?', choices=('status', 'priors', 'setup', 'undo', 'use', 'tools'),
+                        default='status')
+    parser.add_argument('harness', nargs='?', help='setup/undo/use/tools: codex-cli, claude-code or antigravity')
+    parser.add_argument('rest', nargs='*', help='use: off|ask|always; tools: on|off, then tool, toolset or '
+                        'connections names')
+    parser.add_argument('--mode', choices=harnesses.MODES, help='setup: the choice to start with, ask (the default: '
+                        'once you ask for your hub in a prompt) or always (every session start)')
     parser.add_argument('--undo', action='store_true', help='setup: take the hub out again')
     parser.add_argument('--dry-run', action='store_true', help='setup: show the plan, change nothing')
     parser.add_argument('--cwd', help='priors: the folder a session works in (default: here)')
@@ -259,4 +322,4 @@ def setup_parser(parser):
 
 def register_cli(ctx):
     ctx.register_cli_command(name='hub', help='Hermes in your own coding sessions: status, priors preview, setup, undo, '
-                             'tools', setup_fn=setup_parser, handler_fn=lambda args: run(args, ctx=ctx))
+                             'use, tools', setup_fn=setup_parser, handler_fn=lambda args: run(args, ctx=ctx))

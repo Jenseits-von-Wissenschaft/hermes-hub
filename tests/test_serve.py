@@ -93,7 +93,11 @@ def test_the_servers_start_in_the_gateway_only(home, monkeypatch):
     assert runtime.start(ctx, home, environ={'HERMES_KANBAN_TASK': 't'}, modules={'gateway.run': 1}) is None
     service = runtime.start(ctx, home, environ={}, modules={'gateway.run': 1})
     try:
-        assert set(service.bridges) == {'codex-cli', 'claude-code', 'antigravity'} and unloads == [service.stop]
+        assert set(service.bridges) == {'codex-cli', 'claude-code', 'antigravity'} and unloads[0] == service.stop
+        assert len(unloads) == 2  # and the Mirror of the choices
+        for stop in unloads:
+            stop()
+        service.start()
         assert runtime.read_status(home)['harnesses'] == list(service.bridges)
         assert proxy.read_spec(service.spec_path('codex-cli'))['tools'][0]['name'] == 'hermes_recall'
     finally:

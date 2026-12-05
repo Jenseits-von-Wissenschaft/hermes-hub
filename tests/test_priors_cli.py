@@ -58,8 +58,8 @@ def test_the_claude_code_block_stays_under_its_10000_character_cap(home):
 
 def test_main_logs_one_line_and_always_exits_zero(home, monkeypatch):
     out = io.StringIO()
-    assert priors_cli.main(['--harness', 'claude-code', '--home', str(home)], stdin=io.StringIO('not json'),
-                           stdout=out) == 0
+    assert priors_cli.main(['--harness', 'claude-code', '--mode', 'always', '--home', str(home)],
+                           stdin=io.StringIO('not json'), stdout=out) == 0
     assert 'additionalContext' in out.getvalue()
     assert [r['harness'] for r in priors_cli.recent(home)] == ['claude-code']
     monkeypatch.setattr(priors_cli, 'session', lambda *a, **k: 1 / 0)
@@ -74,8 +74,8 @@ def test_main_logs_one_line_and_always_exits_zero(home, monkeypatch):
 
 def test_the_launcher_finds_a_python_and_prints_the_hook_json(home, tmp_path):
     environ = {'PATH': os.environ['PATH'], 'HOME': str(tmp_path), 'HERMES_HOME': str(tmp_path / 'no-venv')}
-    done = subprocess.run([str(PLUGIN / 'bin' / 'hermes-priors'), '--harness', 'antigravity', '--home', str(home)],
-                          input='{"cwd": "/"}', capture_output=True, text=True, env=environ, timeout=30)
+    done = subprocess.run([str(PLUGIN / 'bin' / 'hermes-priors'), '--harness', 'antigravity', '--mode', 'always',
+                           '--home', str(home)], input='{"cwd": "/"}', capture_output=True, text=True, env=environ, timeout=30)
     assert done.returncode == 0
     assert 'Prefer short answers' in json.loads(done.stdout)['injectSteps'][0]['systemMessage']['systemMessage']
     broken = subprocess.run([str(PLUGIN / 'bin' / 'hermes-priors'), '--harness', 'nope'], input='{}',

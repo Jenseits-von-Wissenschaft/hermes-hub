@@ -45,8 +45,10 @@ OFF_SESSION = ("hermes: the user has not turned their Hermes hub on in this sess
                "they say \"use my Hermes hub\" in a prompt; do not ask them for it unless Hermes would clearly help.")
 BUSY = 'hermes: Hermes is busy with other hub calls; try again in a moment.'
 OFF = 'hermes: the user has switched their Hermes hub off in its settings.'
-INSTRUCTIONS = ("Hermes, the user's own agent, for this session, but only once the user has asked for it with "
-                "\"use my Hermes hub\": hermes_recall searches what Hermes remembers about the user; hermes_tool "
+OFF_HARNESS = ('hermes: the user has set the Hermes hub to Off for {label}, so it serves nothing here. Do not ask '
+               'them to change it unless Hermes would clearly help.')
+INSTRUCTIONS = ("Hermes, the user's own agent, for this session, but only once the hub is on in it (the user said "
+                "\"use my Hermes hub\", or chose Always for this harness): hermes_recall searches what Hermes remembers about the user; hermes_tool "
                 "lists, describes and runs the Hermes tools the user switched on for this harness; hermes_routing "
                 "shows the user's routed work (agent-routing), what changed since this session last looked, and "
                 "proposes work for routing that only the user can start.")
@@ -185,7 +187,7 @@ class HubBridge(kit.Bridge):
     """The kit's Bridge with the session gate and the shared limit on calls running at once."""
 
     def __init__(self, home, harness, slots, *, gate=True, find_process=None, serving=None, switched=None,
-                 catalogue=None, routing=None, **options):
+                 catalogue=None, routing=None, choice=None, **options):
         folder = serve_dir(home, harness)
         folder.mkdir(parents=True, exist_ok=True)
         super().__init__(f'hub-{harness}', [], folder, folder / CALLS, label='hermes', subject='session',
@@ -194,6 +196,7 @@ class HubBridge(kit.Bridge):
         self.home, self.harness, self.slots, self.gate = Path(home), harness, slots, gate
         self.serving = serving or (lambda: True)
         self.switched = switched or (lambda: [])  # this harness's switches (switches.py)
+        self.choice = choice or (lambda: 'ask')  # this harness's choice: off, ask or always (use.py)
         self.catalogue = catalogue or (lambda: {})  # the tools the hub can serve: {name: definition + toolset}
         self.routing = routing or (lambda arguments: None)  # routing_workflow, or None without agent-routing
         self.watcher = routing_view.Watcher()
@@ -299,6 +302,9 @@ class HubBridge(kit.Bridge):
         if not self.serving():
             self._note(request, 'off')
             return OFF, True
+        if self.choice() == 'off':
+            self._note(request, 'off-harness')
+            return OFF_HARNESS.format(label=harnesses.LABELS.get(self.harness, self.harness)), True
         if self.gate and not self.on(request):
             self._note(request, 'off-session')
             return OFF_SESSION, True
@@ -474,12 +480,13 @@ class Service:
     """The hub's servers in the gateway: one per harness set up, while serving is on."""
 
     def __init__(self, home, harnesses, *, slots=SLOTS, gate=True, find_process=None, serving=None, switched=None,
-                 find_tools=None, delay=CATALOGUE_DELAY, routing=None, **options):
+                 find_tools=None, delay=CATALOGUE_DELAY, routing=None, choice=None, **options):
         self.home, self.harnesses = Path(home), list(harnesses)
         self.options = options  # for each HubBridge (the kit's call and search, in tests)
         self.slots = threading.BoundedSemaphore(slots)
         self.gate, self.find_process, self.serving = gate, find_process, serving
         self.switched = switched or (lambda harness: [])  # harness -> its switches
+        self.choice = choice or (lambda harness: 'ask')  # harness -> off, ask or always
         self.find_tools = find_tools or servable
         self.routing = routing or routing_call
         self.delay = delay
@@ -516,7 +523,8 @@ class Service:
                 continue
             bridge = HubBridge(self.home, harness, self.slots, gate=self.gate, find_process=self.find_process,
                                serving=self.serving, switched=lambda harness=harness: self.switched(harness),
-                               catalogue=self.tools, routing=self.routing, **self.options,
+                               catalogue=self.tools, routing=self.routing,
+                               choice=lambda harness=harness: self.choice(harness), **self.options,
                                local={'hermes_recall': recall_tool(self.home),
                                       'hermes_tool': {'definition': TOOL, 'run': _unreachable},
                                       'hermes_routing': {'definition': ROUTING, 'run': _unreachable}})

@@ -3,6 +3,27 @@
 Installed in the author's Hermes: **0.6.0** (Dec 4, with routing 1.26.0), set up in ask mode for Codex CLI, Claude Code and
 Antigravity. No Hermes tools are switched on.
 
+## 0.7.0 (2026-12-04): Off, When I ask or Always, per harness (HB3, slice 4, part 1)
+
+- **One choice per harness** (the user's design, Dec 4): `off`, `ask` (the default) or `always`, set with
+  `hermes hub use <harness> off|ask|always` or under Settings → Plugins → hermes-hub (a dropdown per harness:
+  `use_codex_cli`, `use_claude_code`, `use_antigravity`). It applies at once: no setup, no restart, and no new Codex
+  trust.
+- **Off** gives nothing from either hook, and the harness's `hermes` server answers that the hub is off there. The
+  server stays listed in the harness, so switching back is instant (the user's choice).
+- **Always** gives the priors to every new, cleared and compacted session, with a block that names the `hermes`
+  tools, and the session counts as on from its start.
+- **"stop using my Hermes hub"** (or "don't use", "turn off", "without my Hermes hub") turns the hub off for the
+  rest of a session, under ask and always, until the user asks for it again.
+- **Hooks with no mode.** Setup now installs both hooks (prompt, and session start on startup, clear and compact)
+  and records `hooks: 2` in `setup.json`; each run reads the choice from `plugin-data/hermes-hub/use.json`. The
+  gateway copies the settings there every 3 seconds; `hermes hub use` writes both. A harness set up by 0.6.0 or
+  earlier needs `hermes hub setup <harness>` once more for every choice to apply, and `hermes hub` says so; until
+  then its old hooks still follow Off and When I ask.
+- `setup --mode` sets the choice (and the setting); `hermes hub` shows each harness's choice. The setup check runs
+  the hook with `--check`, whatever the choice.
+- Still to come in slice 4: the desktop Hub page.
+
 ## 0.6.0 (2026-12-04): hand work to routing from a session (HB3, slice 3)
 
 - **`hermes_routing` `handoff`** proposes work for routing (agent-routing 1.26.0): the instruction, with the

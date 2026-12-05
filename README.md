@@ -1,7 +1,8 @@
 # hermes-hub
 
 Hermes in your own coding sessions. With the hub set up, a Codex CLI, Claude Code or Antigravity session gets your
-**Hermes priors** when you ask for them: say **"use my Hermes hub"** in a prompt. The priors are the working style
+**Hermes priors** as you choose for that harness: **Off**, **When I ask** (the default: say **"use my Hermes hub"** in
+a prompt) or **Always** (every new session). The priors are the working style
 from `SOUL.md`, your Hermes memory files (`USER.md`, `MEMORY.md`, as far as Hermes has them switched on) and a short
 Hindsight recall for the repository you work in and your prompt. They are read only.
 
@@ -23,23 +24,38 @@ The Hermes gateway serves all three, and refuses calls from sessions you have no
 
 Each harness runs a hook: `bin/hermes-priors`, a standard-library script. Hermes does not need to be running.
 
-### Two modes
+### Off, When I ask, Always
 
-| Mode | What happens |
+Each harness has one choice, and it applies at once, with no setup and no restart:
+
+| Choice | What a session gets |
 | --- | --- |
-| **ask** (default) | Nothing, until a prompt asks for the hub: "use my Hermes hub" (also with, via, through, ask, consult, check or activate **my** Hermes hub). The priors, recalled for that prompt, then come with it, and the hub stays on for the rest of that session. Asked again later in the session, it adds a recall for the new prompt. After a compaction, that session gets the priors again |
-| **always** | Every new, cleared and compacted session starts with the priors |
+| **Off** (`off`) | Nothing. The `hermes` server stays listed in the harness and answers that the hub is off there, so switching back is instant |
+| **When I ask** (`ask`, the default) | Nothing, until a prompt asks for the hub: "use my Hermes hub" (also with, via, through, ask, consult, check or activate **my** Hermes hub). The priors, recalled for that prompt, then come with it, and the hub stays on for the rest of that session. Asked again later in the session, it adds a recall for the new prompt. After the context is cleared or compacted, that session gets the priors again |
+| **Always** (`always`) | Every new, cleared and compacted session starts with the priors and counts as on |
 
-The hooks per harness:
+```bash
+hermes hub use                        # each harness's choice
+hermes hub use claude-code always     # or off, or ask
+```
 
-| Harness | ask | always |
+The same choice is under Settings → Plugins → hermes-hub ("Claude Code uses the hub"). Under When I ask and Always,
+**"stop using my Hermes hub"** (or "don't use", "turn off", "without my Hermes hub") turns the hub off for the rest of
+that session, until you ask for it again.
+
+Setup installs two hooks per harness, with no mode in their commands; each run reads the choice:
+
+| Harness | Prompt hook | Session-start hook |
 | --- | --- | --- |
-| Codex CLI | `UserPromptSubmit`, and `SessionStart` on `compact` | `SessionStart` |
-| Claude Code | `UserPromptSubmit`, and `SessionStart` on `compact` | `SessionStart` |
+| Codex CLI | `UserPromptSubmit` | `SessionStart` (`startup`, `clear`, `compact`) |
+| Claude Code | `UserPromptSubmit` | `SessionStart` (`startup`, `clear`, `compact`) |
 | Antigravity | `PreInvocation`, on the first model call of a turn | `SessionStart` |
 
-In ask mode the hook runs on every prompt, so a prompt without "my hermes" in it ends in the shell script before
-Python starts. The sessions the hub is on in are listed in `~/.hermes/plugin-data/hermes-hub/sessions.json`.
+The prompt hook runs on every prompt, so a prompt without "my hermes" in it ends in the shell script before Python
+starts. The hooks read the choice from `~/.hermes/plugin-data/hermes-hub/use.json`, which the gateway copies from
+the settings every few seconds (`hermes hub use` writes both). The sessions the hub is on in are listed in
+`sessions.json` beside it. A harness set up by hub 0.6.0 or earlier has one hook with its mode in the command: run
+`hermes hub setup <harness>` once more for every choice to apply (`hermes hub` says so).
 
 ### Details
 
@@ -48,8 +64,8 @@ Python starts. The sessions the hub is on in are listed in `~/.hermes/plugin-dat
 - **What it prints.** It prints the block in the form the harness reads:
   - Codex CLI and Claude Code: `additionalContext`
   - Antigravity: a system message
-- **When it gives nothing.** On resumed sessions, whose transcript already has the priors, and, in ask mode, on any
-  prompt that does not ask for the hub.
+- **When it gives nothing.** On resumed sessions, whose transcript already has the priors; under Off; and under
+  When I ask, on any prompt that does not ask for the hub.
 - **Routed steps.** It gives nothing to steps that agent-routing runs (`HERMES_ROUTED_STEP`), because those carry
   their own priors.
 - **It never holds up a session.** Whatever goes wrong, the hook exits 0, at worst with nothing printed.
@@ -73,16 +89,16 @@ hermes hub priors                     # the block a session here would get
 
 ```bash
 hermes hub setup codex --dry-run      # what it would change
-hermes hub setup codex                # backs up, then writes the hooks (ask mode)
-hermes hub setup codex --mode always  # the priors in every session instead
+hermes hub setup codex                # backs up, then writes the hooks (When I ask)
+hermes hub setup codex --mode always  # starts with Always instead
 hermes hub undo codex                 # back to before
 ```
 
 | Harness | What setup writes | Before it works |
 | --- | --- | --- |
-| Codex CLI | Hook groups in `~/.codex/hooks.json` (`$CODEX_HOME`), and the MCP server `hermes` in a marked block of `config.toml` | Trust the hooks once in Codex: `/hooks`. Codex runs no new or changed hook before you trust it, so trust them again after a change of mode |
+| Codex CLI | Hook groups in `~/.codex/hooks.json` (`$CODEX_HOME`), and the MCP server `hermes` in a marked block of `config.toml` | Trust the hooks once in Codex: `/hooks`. Codex runs no new or changed hook before you trust it. A change of choice changes no hook, so it needs no new trust |
 | Claude Code | The plugin `hermes-hub` (hooks and the MCP server `hermes`), from a local marketplace in the hub's data folder. It is installed with `claude plugin marketplace add` and `claude plugin install … --scope user`. `~/.claude/settings.json` gets only Claude Code's own records | Nothing: it works from the next session. This includes the Claude app's Code tab |
-| Antigravity | The plugin `hermes-hub` (a hook and the MCP server `hermes`), installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: it works from the next conversation, in the CLI and in the Antigravity app, which shares that folder |
+| Antigravity | The plugin `hermes-hub` (two hooks and the MCP server `hermes`), installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: it works from the next conversation, in the CLI and in the Antigravity app, which shares that folder |
 
 **The tools.** The Hermes gateway serves `hermes_recall`, `hermes_tool` and `hermes_routing` to the `hermes` MCP
 server, for the sessions you turned the hub on in. Turn serving off with the `serving` switch under Settings → Plugins →
