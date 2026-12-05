@@ -48,7 +48,7 @@ def _imports(path):
 
 
 def test_the_kit_imports_nothing_from_the_plugin_that_carries_it():
-    assert VERSION == '0.4.1' and {'rules', 'server', 'proxy', 'context', 'places', 'priors', 'redact'} <= MODULES
+    assert VERSION == '0.4.2' and {'rules', 'server', 'proxy', 'context', 'places', 'priors', 'redact'} <= MODULES
     for path in KIT.glob('*.py'):
         for level, module, names in _imports(path):
             assert level <= 1, f'{path.name} reaches outside harness_kit: {"." * level}{module}'
@@ -215,3 +215,13 @@ def test_a_proxy_without_its_spec_serves_no_tools(tmp_path):
     proxy.Server(proxy.read_spec(tmp_path / 'none.json') or dict(proxy.IDLE), out=out).handle(
         {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
     assert json.loads(out.getvalue())['result']['tools'] == []
+
+
+def test_a_memory_servers_tools_that_change_memory_are_never_served(monkeypatch):
+    from hermes_hub_plugin.hub.harness_kit import rules
+    toolsets = {'mcp__hindsight__list_memories': 'mcp-hindsight', 'mcp__hindsight__create_mental_model': 'mcp-hindsight',
+                'mcp__hindsight__refresh_mental_model': 'mcp-hindsight', 'mcp__hindsight__get_memory': 'mcp-hindsight',
+                'mcp__obsidian__create_note': 'mcp-obsidian'}
+    monkeypatch.setattr(rules, 'toolset_of', toolsets.get)
+    served = [tool for tool in toolsets if rules.bridgeable(tool)]
+    assert served == ['mcp__hindsight__list_memories', 'mcp__hindsight__get_memory', 'mcp__obsidian__create_note']

@@ -9,8 +9,9 @@ connected-account actions read and nothing else.
   ``connections_read``, list and run only actions whose name says they read (get, list, search, fetch…) and nothing
   that writes, sends or deletes.
 - **Never served:** the browser and desktop control (harnesses use their own where they have one), Hermes's file,
-  shell and code tools, subagents, memory writes, skills, scheduled jobs, Kanban and routing's own tools, and every
-  tool that sends (``SEND_TOOLS``) or writes Hermes's long-term state (``STATE_WRITE_TOOLS``).
+  shell and code tools, subagents, memory writes (``memory``, and a memory server's MCP tools that change memory:
+  ``memory_write``), skills, scheduled jobs, Kanban and routing's own tools, and every tool that sends
+  (``SEND_TOOLS``) or writes Hermes's long-term state (``STATE_WRITE_TOOLS``).
 """
 import re
 
@@ -45,13 +46,28 @@ READ_ACTION_WORDS = READ_WORDS | frozenset({'retrieve', 'lookup', 'check', 'down
                                             'inspect', 'preview', 'summarize', 'summary', 'info', 'details'})
 
 
+def _words(name):
+    return set(re.split(r'[^a-z]+', re.sub(r'([a-z])([A-Z])', r'\1_\2', name).lower())) - {''}
+
+
 def connector_read(name):
     """Whether a connected-account action (``connectors__<connector>__<action>``) only reads."""
     if not isinstance(name, str) or not name.startswith(CONNECTOR_PREFIX):
         return False
-    action = name.rsplit('__', 1)[-1]
-    words = set(re.split(r'[^a-z]+', re.sub(r'([a-z])([A-Z])', r'\1_\2', action).lower())) - {''}
+    words = _words(name.rsplit('__', 1)[-1])
     return bool(words & READ_ACTION_WORDS) and not words & WRITE_WORDS
+
+
+# Memory servers (MCP): their tools that change what Hermes remembers are memory writes, never served, like
+# ``memory``. ``mcp__hindsight__create_mental_model`` changes memory; ``mcp__hindsight__list_memories`` reads.
+MEMORY_SERVERS = frozenset({'mcp-hindsight', 'mcp-mem0', 'mcp-honcho', 'mcp-memory', 'mcp-supermemory'})
+MEMORY_WRITE_WORDS = WRITE_WORDS | frozenset({'refresh', 'retain', 'forget', 'store', 'remember', 'learn', 'reflect',
+                                              'consolidate', 'ingest', 'prune'})
+
+
+def memory_write(tool, toolset):
+    """Whether an MCP tool of a memory server changes memory (its own name says so)."""
+    return toolset in MEMORY_SERVERS and bool(_words(str(tool).rsplit('__', 1)[-1]) & MEMORY_WRITE_WORDS)
 
 
 # Toolsets whose tools may be served to a harness (Hermes's own names; MCP servers are mcp-<name>).
@@ -94,6 +110,8 @@ def bridgeable(tool):
     if tool in NEVER or tool in STATE_WRITE_TOOLS or tool in SEND_TOOLS:
         return False
     toolset = toolset_of(tool) or ''
+    if memory_write(tool, toolset):
+        return False
     return toolset in TOOLSETS or toolset.startswith('mcp-')
 
 
