@@ -45,8 +45,12 @@ const css = {
   switch: { width: 34, height: 20, borderRadius: 10, border: 0, position: 'relative', cursor: 'pointer', flex: 'none' },
   knob: { position: 'absolute', top: 2, width: 16, height: 16, borderRadius: '50%', background: '#fff' },
   code: { fontFamily: 'var(--ui-font-mono, monospace)', fontSize: 12 },
-  tools: { margin: '8px 0 2px 2px', paddingLeft: 10, borderLeft: `2px solid ${line}` },
-  check: { display: 'flex', gap: 8, alignItems: 'baseline', fontSize: 13, lineHeight: 1.5, cursor: 'pointer' }
+  table: { width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed', fontSize: 13 },
+  th: { textAlign: 'left', fontWeight: 600, fontSize: 12.5, padding: '8px 6px', borderBottom: `1px solid ${line}`,
+        verticalAlign: 'bottom' },
+  td: { padding: '6px', borderTop: `1px solid ${line}`, verticalAlign: 'top', lineHeight: 1.45 },
+  select: { width: '100%', fontSize: 12.5, padding: '3px 4px', borderRadius: 6, border: `1px solid ${line}`,
+            background: 'var(--ui-bg, transparent)', color: 'inherit' }
 }
 
 let lastSession = null
@@ -56,12 +60,12 @@ function anySession() {
   return id
 }
 
-async function hubData() {
+async function hubData(refresh = false) {
   const sessionId = anySession()
   if (!sessionId) throw new Error('Open a chat first: this page reads the hub through it.')
   let reply
   try {
-    reply = await host.request('slash.exec', { session_id: sessionId, command: '/hub json' })
+    reply = await host.request('slash.exec', { session_id: sessionId, command: refresh ? '/hub json refresh' : '/hub json' })
   } catch (e) {
     throw new Error(String(e?.message || e))
   }
@@ -108,40 +112,64 @@ function Switch({ on, label, onChange }) {
     children: h('span', { style: { ...css.knob, left: on ? 16 : 2 } }) })
 }
 
-// The Hermes tools a harness gets through hermes_tool: a toolset or a single tool, and connected accounts (read only).
-function ToolList({ row, catalogue, onChange }) {
+// What a harness may get through hermes_tool, as a table: one row per toolset or tool the gateway can serve (with its
+// one line of description), one dropdown per harness. A toolset's row switches all its tools; its tools' rows then
+// say so. Connected accounts are one row (read only). The list comes from the gateway; Refresh list asks it afresh.
+function ToolTable({ data, onTools, onRefresh, refreshing }) {
+  const rows = data.harnesses
+  const catalogue = data.catalogue
+  const header = h('div', { style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }, children: [
+    h('h3', { style: { margin: '18px 0 4px', fontSize: 15 }, children: 'Hermes tools you can switch on' }),
+    h('div', { style: css.hint, children: [catalogue && data.catalogue_at ? `Listed ${ago(data.catalogue_at)} · ` : '',
+      h('button', { type: 'button', style: { ...css.link, fontSize: 12.5 }, disabled: refreshing, onClick: onRefresh,
+        children: refreshing ? 'Listing…' : 'Refresh list' })] })] })
+  const note = h('div', { style: css.hint, children: 'A session gets these through hermes_tool once the hub is on in it. hermes_recall is always on. Shell, files, code, memory writes, sending and approvals are never served, so they are not listed.' })
   if (!catalogue) {
-    return h('div', { style: css.tools, children: h('div', { style: css.muted,
-      children: 'The gateway has not listed the tools it can serve yet; it does half a minute after it starts.' }) })
+    return h('div', { id: 'hub-tools', children: [header, note, h('div', { style: { ...css.muted, marginTop: 8 },
+      children: 'The gateway has not listed the tools it can serve yet. Refresh list asks it now.' })] })
   }
-  const on = new Set(row.tools)
   const groups = {}
   for (const tool of catalogue) {
-    if (tool.toolset !== 'connections') (groups[tool.toolset || ''] ||= []).push(tool)  // listed once, as accounts
+    if (tool.toolset !== 'connections') (groups[tool.toolset || ''] ||= []).push(tool)  // one row, as accounts
   }
-  const flip = (name, wanted) => onChange(wanted ? [...row.tools, name] : row.tools.filter(t => t !== name))
-  const box = (name, checked, text, key, extra = {}) => h('label', { style: css.check, children: [
-    h('input', { type: 'checkbox', checked, disabled: extra.disabled, onChange: e => flip(name, e.target.checked) }),
-    h('span', { children: text })] }, key)
-  return h('div', { style: css.tools, children: [
-    h('div', { style: css.hint, children: 'hermes_recall is always on. Shell, files, code, memory writes, sending and approvals are never served.' }),
-    box('connections', on.has('connections'), 'Connected accounts (read only)', 'accounts'),
-    ...Object.entries(groups).map(([toolset, tools]) => {
-      const whole = toolset && !(tools.length === 1 && tools[0].name === toolset)  // a toolset of more than itself
-      return h('div', { style: { marginTop: 6 }, children: [
-        whole ? box(toolset, on.has(toolset), h('span', { children: [h('strong', { children: toolset }), ' (the whole toolset)'] }),
-          `set:${toolset}`) : null,
-        ...tools.map(tool => h('div', { style: { paddingLeft: whole ? 22 : 0 }, children: box(tool.name,
-          on.has(tool.name) || (whole && on.has(toolset)), h('span', { children: [h('span', { style: css.code, children: tool.name }),
-            tool.summary ? ` · ${tool.summary}` : ''] }), `tool:${tool.name}`, { disabled: whole && on.has(toolset) }) },
-          `row:${tool.name}`))
-      ] }, `group:${toolset || '(none)'}`)
-    })
-  ] })
+  const cell = (row, name, coveredBy) => {
+    const on = row.tools.includes(name)
+    if (coveredBy && row.tools.includes(coveredBy)) {
+      return h('td', { style: css.td, children: h('select', { style: css.select, disabled: true, value: 'set',
+        'aria-label': `${name} for ${row.label}`, children: h('option', { value: 'set', children: 'On (toolset)' }) }) }, row.harness)
+    }
+    return h('td', { style: css.td, children: h('select', { style: css.select, value: on ? 'on' : 'off',
+      'aria-label': `${name} for ${row.label}`,
+      onChange: e => onTools(row, e.target.value === 'on' ? [...row.tools.filter(t => t !== name), name] : row.tools.filter(t => t !== name)),
+      children: [h('option', { value: 'off', children: 'Off' }), h('option', { value: 'on', children: 'On' })] }) }, row.harness)
+  }
+  const line = (key, label, summary, name, coveredBy, indent) => h('tr', { children: [
+    h('td', { style: { ...css.td, paddingLeft: indent ? 22 : 6 }, children: [label,
+      summary ? h('div', { style: css.hint, children: summary }) : null] }),
+    ...rows.map(row => cell(row, name, coveredBy))] }, key)
+  const body = [line('accounts', h('strong', { children: 'Connected accounts' }),
+    'Read only: search your connected accounts and run one read action (connections).', 'connections')]
+  for (const [toolset, tools] of Object.entries(groups)) {
+    const whole = toolset && !(tools.length === 1 && tools[0].name === toolset)  // a toolset of more than itself
+    if (whole) {
+      body.push(line(`set:${toolset}`, h('span', { children: [h('strong', { children: toolset }), ` · the whole toolset (${tools.length} tools)`] }),
+        null, toolset))
+    }
+    for (const tool of tools) {
+      body.push(line(`tool:${tool.name}`, h('span', { style: css.code, children: tool.name }), tool.summary, tool.name,
+        whole ? toolset : null, whole))
+    }
+  }
+  const head = rows.map(row => h('th', { style: { ...css.th, width: 112 }, children: [row.label,
+    !row.set_up ? h('div', { style: { ...css.hint, fontWeight: 400 }, children: 'not set up' })
+      : row.choice === 'off' ? h('div', { style: { ...css.hint, fontWeight: 400 }, children: 'Off now' }) : null] }, row.harness))
+  return h('div', { id: 'hub-tools', children: [header, note,
+    h('table', { style: { ...css.table, marginTop: 8 }, children: [
+      h('thead', { children: h('tr', { children: [h('th', { style: css.th, children: 'Tool or toolset' }), ...head] }) }),
+      h('tbody', { children: body })] })] })
 }
 
-function HarnessRow({ row, data, first, changed, onChoice, onTools }) {
-  const [open, setOpen] = useState(false)
+function HarnessRow({ row, data, first, changed, onChoice }) {
   const [remove, setRemove] = useState(false)
   const choices = data.choices || FALLBACK_CHOICES
   const meaning = (choices.find(c => c.value === row.choice) || {}).meaning || ''
@@ -163,8 +191,8 @@ function HarnessRow({ row, data, first, changed, onChoice, onTools }) {
       h(Segmented, { label: `${row.label} uses the hub`, value: row.choice, choices, onChange: value => onChoice(row, value) })] }),
     h('div', { style: css.muted, children: [facts.filter(Boolean).join(' · '), ' · ',
       h('button', { type: 'button', style: { ...css.link, ...(row.choice === 'off' ? { color: 'var(--ui-text-secondary, #888)' } : {}) },
-        'aria-expanded': open, onClick: () => setOpen(!open),
-        children: `Hermes tools: ${count ? `${count} on` : 'none'} ${open ? '▾' : '›'}` })] }),
+        onClick: () => document.getElementById('hub-tools')?.scrollIntoView?.({ behavior: 'smooth' }),
+        children: `Hermes tools: ${count ? `${count} on` : 'none'} ›` })] }),
     h('div', { style: css.hint, children: !data.serving ? 'Paused: the hub is switched off above.'
       : `${meaning ? meaning[0].toUpperCase() + meaning.slice(1) + '.' : ''}${changed ? ' Applies to new prompts and sessions.' : ''}` }),
     row.hooks_current === false ? h('div', { style: css.warn, children: ['Its hooks are from hub 0.6.0 or earlier. Run ',
@@ -173,7 +201,6 @@ function HarnessRow({ row, data, first, changed, onChoice, onTools }) {
       children: 'No Codex hook has run since setup. If Codex has not asked yet, open it and trust the hooks in /hooks.' }) : null,
     row.entry_present === false ? h('div', { style: css.warn, children: ['The hub\'s entry is missing from its config. Run ',
       h('span', { style: css.code, children: `hermes hub setup ${row.harness}` }), ' again.'] }) : null,
-    open ? h(ToolList, { row, catalogue: data.catalogue, onChange: tools => onTools(row, tools) }) : null,
     h('div', { style: { marginTop: 4 }, children: h('button', { type: 'button', style: { ...css.link, fontSize: 12,
       color: 'var(--ui-text-secondary, #888)' }, 'aria-expanded': remove, onClick: () => setRemove(!remove),
       children: `Remove from ${row.label}…` }) }),
@@ -196,10 +223,15 @@ function HubPage() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [changed, setChanged] = useState({})
-  const load = () => hubData().then(found => { setData(found); setError('') }).catch(e => setError(String(e?.message || e)))
+  const [refreshing, setRefreshing] = useState(false)
+  const load = (refresh = false) => hubData(refresh).then(found => {
+    setData(found)
+    setError(refresh && found.refreshed === false ? 'Only the gateway can list its tools afresh; this shows its last list.' : '')
+  }).catch(e => setError(String(e?.message || e)))
+  const refreshList = () => { setRefreshing(true); load(true).finally(() => setRefreshing(false)) }
   useEffect(() => {
     load()
-    const timer = setInterval(load, REFRESH_MS)
+    const timer = setInterval(() => load(), REFRESH_MS)
     return () => clearInterval(timer)
   }, [])
   if (!data) return h('div', { style: css.page, children: h('div', { style: css.muted, children: error || 'Reading the hub…' }) })
@@ -236,9 +268,10 @@ function HubPage() {
             : 'Paused. Each harness keeps its choice for when you switch this back on.' })] }),
         h(Switch, { on: data.serving, label: 'Serve Hermes to your coding sessions', onChange: onServing })] }),
       ...data.harnesses.map(row => h(HarnessRow, { row, data, first: false, changed: changed[row.harness],
-        onChoice, onTools }, row.harness))
+        onChoice }, row.harness))
     ] }),
     h('p', { style: css.hint, children: 'Changes apply to new prompts and sessions, with no restart. In a session, "stop using my Hermes hub" turns it off until you ask again.' }),
+    h(ToolTable, { data, onTools, onRefresh: refreshList, refreshing }),
     h('h3', { style: { margin: '18px 0 4px', fontSize: 15 }, children: 'What a session gets' }),
     h('div', { style: css.muted, children: `Working style ${(p.style_chars || 0).toLocaleString()} characters (SOUL.md), memory files ${(p.memory_chars || 0).toLocaleString()} (${(p.memory_files || []).join(', ') || 'none'}), Hindsight recall ${p.recall ? 'on' : 'off'}.` }),
     h('div', { style: css.hint, children: ['The full text for a folder: ', h('span', { style: css.code, children: 'hermes hub priors' }), ' in a terminal.'] }),
@@ -246,7 +279,7 @@ function HubPage() {
     h(Calls, { calls: data.calls, labels }),
     h('div', { style: { ...css.hint, marginTop: 6 }, children: 'Each call is recorded without its arguments or answer.' }),
     h('div', { style: { marginTop: 14, display: 'flex', gap: 10, alignItems: 'center' }, children: [
-      h('button', { type: 'button', style: { ...css.link, fontSize: 12.5 }, onClick: load, children: 'Refresh' }),
+      h('button', { type: 'button', style: { ...css.link, fontSize: 12.5 }, onClick: () => load(), children: 'Refresh' }),
       error ? h('span', { style: { ...css.muted, color: 'var(--ui-text-danger, #e03131)' }, children: error }) : null] })
   ] })
 }

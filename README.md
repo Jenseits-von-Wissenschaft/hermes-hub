@@ -20,8 +20,8 @@ Once you have turned the hub on in a session, the session also has the hub's MCP
 The Hermes gateway serves all three, and refuses calls from sessions you have not turned on.
 
 **The Hub page** in the desktop app (Settings → Hermes hub) shows each harness with one choice, **Off · When I ask ·
-Always**, which applies at once, its Hermes tools behind "Hermes tools: N on", the master switch, what a session gets,
-and the recent calls. It reads the hub through `/hub json` in a chat, so it needs one open; `/hub` alone says the same
+Always**, which applies at once, the master switch, a table of every Hermes tool the hub can serve with a dropdown per
+harness (Refresh list asks the gateway again), what a session gets, and the recent calls. It reads the hub through `/hub json` in a chat, so it needs one open; `/hub` alone says the same
 in a few lines. Setting a harness up and taking the hub out stay in the terminal (`hermes hub setup` / `undo`), since
 both change the harness's own files.
 

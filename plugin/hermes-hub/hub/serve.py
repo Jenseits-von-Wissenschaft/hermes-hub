@@ -505,7 +505,7 @@ class Service:
                 except Exception:
                     found = None
                 if isinstance(found, dict):
-                    if set(found) != set(self.found) or not self.found_at:
+                    if fresh or set(found) != set(self.found) or not self.found_at:
                         switches.write_catalogue(self.home, found.values())
                     self.found = found
                 self.found_at = time.time()

@@ -24,6 +24,7 @@ from .harness_kit import server as kit
 
 log = logging.getLogger(__name__)
 STATUS = 'status.json'
+_SERVICE = None  # the servers this gateway runs, for /hub json refresh
 MIRROR_SECONDS = 3  # how soon the hooks see a choice changed in Settings or on the Hub page
 
 
@@ -100,6 +101,14 @@ def _forget_old_sockets(home):
             shutil.rmtree(folder, ignore_errors=True)
 
 
+def refresh_catalogue():
+    """List the tools the hub can serve afresh (the Hub page's Refresh list); False outside the gateway."""
+    if _SERVICE is None:
+        return False
+    _SERVICE.tools(fresh=True)
+    return True
+
+
 def start(ctx, home=None, *, environ=None, modules=None):
     if not in_gateway(environ, modules):
         return None
@@ -125,6 +134,8 @@ def start(ctx, home=None, *, environ=None, modules=None):
             return use.from_settings(home, [harness], setting)[harness]
         service = serve.Service(home, harnesses.HARNESSES, serving=serving, switched=switched,
                                 choice=choice).start()
+        global _SERVICE
+        _SERVICE = service
         ctx.on_unload(service.stop)
         mirror = Mirror(home, setting).start()
         ctx.on_unload(mirror.stop)

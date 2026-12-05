@@ -8,7 +8,7 @@ lines of text. Never the priors' text, a call's arguments or its answer.
 import json
 import time
 
-from . import VERSION, harnesses, priors_cli, serve, sessions, switches, use
+from . import VERSION, harnesses, priors_cli, runtime, serve, sessions, switches, use
 from .harness_kit import priors
 
 RECENT_CALLS = 8
@@ -78,7 +78,7 @@ def data(places, ctx):
             'choices': [{'value': value, 'label': use.LABELS[value], 'meaning': use.MEANING[value]}
                         for value in use.CHOICES],
             'harnesses': rows,
-            'catalogue': found['tools'] if found else None,
+            'catalogue': found['tools'] if found else None, 'catalogue_at': found.get('at') if found else None,
             'calls': sorted(calls, key=lambda row: float(row.get('at') or 0))[-RECENT_CALLS:],
             'priors': {'style_chars': summary['style_chars'], 'memory_chars': summary['memory_chars'],
                        'memory_files': summary['memory_files'], 'recall': summary['recall']}}
@@ -102,11 +102,22 @@ def text(places, ctx):
 
 
 def command(places_for, ctx):
-    """The ``/hub`` slash command's handler: ``/hub`` or ``/hub json``."""
+    """The ``/hub`` slash command's handler: ``/hub``, ``/hub json``, or ``/hub json refresh`` (the gateway lists the
+    tools it can serve afresh first: the page's Refresh list)."""
     def run(raw=''):
         places = places_for()
-        if str(raw or '').strip().lower() == 'json':
-            return json.dumps(data(places, ctx), default=str)
+        words = str(raw or '').strip().lower().split()
+        if words[:1] == ['json']:
+            refreshed = None
+            if words[1:2] == ['refresh']:
+                try:
+                    refreshed = runtime.refresh_catalogue()
+                except Exception:
+                    refreshed = False
+            found = data(places, ctx)
+            if refreshed is not None:
+                found['refreshed'] = refreshed
+            return json.dumps(found, default=str)
         return text(places, ctx)
     return run
 
@@ -115,4 +126,4 @@ def register(ctx):
     from .harness_kit import context
     ctx.register_command(name='hub', handler=command(lambda: harnesses.Places(context.hermes_home()), ctx),
                          description='Hermes hub: which coding harnesses use it, and their Hermes tools',
-                         args_hint='[json]')
+                         args_hint='[json [refresh]]')

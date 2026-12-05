@@ -3,6 +3,15 @@
 Installed in the author's Hermes: **0.7.0** (Dec 4, with routing 1.26.0). Codex CLI, Claude Code and Antigravity are set
 up again with the 0.7.0 hooks, each on When I ask. No Hermes tools are switched on.
 
+## 0.7.1 (2026-12-04): the tools you can switch on, as a table
+
+- **The Hub page lists every Hermes tool the hub can serve**, as the user asked: one row per toolset or tool with its
+  one line of description, and a dropdown (Off, On) per harness. A toolset's row switches all its tools, whose rows
+  then say "On (toolset)"; connected accounts are one row (read only). It replaces the per-harness checkboxes, so
+  tools are picked in one place; each harness's row links to it ("Hermes tools: N on").
+- **Refresh list** asks the gateway to list its tools afresh (`/hub json refresh`), and the table says when it last
+  listed them. Outside the gateway it says it shows the last list.
+
 ## 0.7.0 (2026-12-04): Off, When I ask or Always per harness, and the Hub page (HB3, slice 4)
 
 - **One choice per harness** (the user's design, Dec 4): `off`, `ask` (the default) or `always`, set with

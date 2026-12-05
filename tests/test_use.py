@@ -165,6 +165,17 @@ def test_hub_json_gives_the_page_what_it_shows_and_hub_says_it_in_text(places):
 
 def test_the_page_ships_beside_the_plugin():
     script = (PLUGIN / 'desktop' / 'plugin.js').read_text()
-    assert "'/hub json'" in script and "action: 'settings', key: ID" in script and 'registerSettingsPage' in script
+    assert "'/hub json refresh'" in script and "'/hub json'" in script and "action: 'settings', key: ID" in script and 'registerSettingsPage' in script
     for prefix in ('use', 'tools'):
         assert f"settingKey('{prefix}', row.harness)" in script
+
+
+def test_refresh_lists_the_tools_afresh_in_the_gateway_only(places, monkeypatch):
+    from hermes_hub_plugin.hub import page
+    ctx = SimpleNamespace(get_config=lambda key, default=None: default)
+    monkeypatch.setattr(runtime, '_SERVICE', None)
+    assert json.loads(page.command(lambda: places, ctx)('json refresh'))['refreshed'] is False
+    asked = []
+    monkeypatch.setattr(runtime, '_SERVICE', SimpleNamespace(tools=lambda fresh=False: asked.append(fresh)))
+    found = json.loads(page.command(lambda: places, ctx)('json refresh'))
+    assert found['refreshed'] is True and asked == [True] and 'refreshed' not in json.loads(page.command(lambda: places, ctx)('json'))
