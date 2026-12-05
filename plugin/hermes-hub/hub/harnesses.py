@@ -612,6 +612,11 @@ def setup(places, harness, mode=None):
     if record is None:
         folder, files = _backup(places, harness, FILES[harness](places))
         record = {'at': time.time(), 'backup': folder, 'files': files, 'hub': VERSION}
+    else:  # files a newer hub changes too (0.3.0: Codex's config.toml) get a backup of their own before any change
+        missing = [path for path in FILES[harness](places) if str(path) not in record['files']]
+        if missing:
+            folder, files = _backup(places, harness, missing)
+            record['files'].update({path: dict(entry, folder=folder) for path, entry in files.items()})
     record['plugin_dir'] = str(places.plugin_dir)
     state[harness] = record
     _save_state(places.home, state)  # the backup is recorded before anything changes
@@ -643,7 +648,7 @@ def undo(places, harness):
     said = UNDO[harness](places, record)
     for path, entry in record['files'].items():
         settle = _settle_toml if path.endswith('.toml') else _settle
-        said.append(settle(path, entry, record['backup'], CLEAN[harness]))
+        said.append(settle(path, entry, entry.get('folder') or record['backup'], CLEAN[harness]))
     if PRESENT[harness](places):
         said.append(f"The hub's entry is still there: check {', '.join(map(str, FILES[harness](places)))}")
     else:

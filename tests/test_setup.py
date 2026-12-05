@@ -218,3 +218,19 @@ def test_each_harness_gets_the_hermes_mcp_server_and_undo_takes_it_out(places):
     harnesses.setup(places, 'agy')
     mcp = json.loads((harnesses.agy_installed(places) / 'mcp_config.json').read_text())
     assert mcp['mcpServers']['hermes']['args'] == [str(places.spec('antigravity'))]
+
+
+def test_a_file_an_earlier_setup_did_not_touch_gets_its_own_backup(places):
+    places.codex.mkdir(parents=True)
+    original = 'model = "gpt-6.1-sol"\n'
+    (places.codex / 'config.toml').write_text(original)
+    harnesses.setup(places, 'codex')
+    state = harnesses.load_state(places.home)
+    del state['codex-cli']['files'][str(places.codex / 'config.toml')]  # as a 0.2.0 setup recorded it
+    (places.codex / 'config.toml').write_text(original)
+    harnesses._save_state(places.home, state)
+    harnesses.setup(places, 'codex')
+    entry = harnesses.load_state(places.home)['codex-cli']['files'][str(places.codex / 'config.toml')]
+    assert entry['folder'] != harnesses.load_state(places.home)['codex-cli']['backup']
+    harnesses.undo(places, 'codex')
+    assert (places.codex / 'config.toml').read_text() == original
