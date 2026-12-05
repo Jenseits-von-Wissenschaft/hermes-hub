@@ -292,6 +292,14 @@ in 0.52 s (no workflow running, the five that ended last, each step with its rou
   start, and listed by `/routing handoff`; `/routing handoff <id>` runs it as `/routing start`. Proposals expire
   after 7 days.
 
+### Live check of the handoff (Claude Code, Haiku, the user's real setup)
+
+Installed with routing 1.26.0 at 22:40 (one gateway restart; routing's ledger moved to schema 11, backed up first).
+"use my Hermes hub", then `hermes_routing` `handoff` with a text marked as a check, then `withdraw` with the id it
+returned: `h-8b235da3` was pending, then withdrawn, 0.01 s each, $0.006. Routing recorded the session's harness and
+folder; the proposal was never shown in Hermes (withdrawn before any Hermes turn) and never started. `/routing
+handoff <id>` was not typed: starting one is the user's.
+
 ## Slice 4 design: whether a harness uses the hub (settled 2026-12-04)
 
 The user asked (Dec 4) for "some intuitive way to set whether one harness uses the Hermes hub", with UI/UX in mind.

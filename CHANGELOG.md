@@ -1,6 +1,6 @@
 # Changelog
 
-Installed in the author's Hermes: **0.5.0** (Dec 4, with kit 0.4.2), set up in ask mode for Codex CLI, Claude Code and
+Installed in the author's Hermes: **0.6.0** (Dec 4, with routing 1.26.0), set up in ask mode for Codex CLI, Claude Code and
 Antigravity. No Hermes tools are switched on.
 
 ## 0.6.0 (2026-12-04): hand work to routing from a session (HB3, slice 3)
