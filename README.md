@@ -12,12 +12,12 @@ Once you have turned the hub on in a session, the session also has the hub's MCP
   generation, vision, speech, video, the MCP servers you added to Hermes, or your connected accounts, read only.
   None are on at first.
 - `hermes_routing`: with [agent-routing](https://github.com/Jenseits-von-Wissenschaft/hermes-routing) installed,
-  your routed work, read only: the running workflows with each step's model, state and summary, and what changed
-  since the session last looked.
+  your routed work: the running workflows with each step's model, state and summary, and what changed since the
+  session last looked. A session can also propose work for routing (a handoff). Only you start it, by typing
+  `/routing handoff <id>` in a Hermes chat, which runs it as `/routing start` would.
 
 The Hermes gateway serves all three, and refuses calls from sessions you have not turned on. Still to come in HB3
-([docs/ROADMAP.md](docs/ROADMAP.md)): handing work to routing from a session, and a settings page in the desktop
-app.
+([docs/ROADMAP.md](docs/ROADMAP.md)): a settings page in the desktop app.
 
 ## How it works
 

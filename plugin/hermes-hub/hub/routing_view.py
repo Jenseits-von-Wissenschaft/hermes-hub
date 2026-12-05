@@ -80,6 +80,10 @@ def summary(status, workflow_id=None):
     ended = [workflow_row(w) for w in workflows if w.get('state') in ENDED][:RECENT_ENDED]
     answer = {'running': running, 'ended_recently': ended,
               'dispatcher_last_tick': _when(status.get('last_dispatch_tick'))}
+    handoffs = [dict(h, created=_when(h.get('created_at'))) for h in status.get('handoffs') or []
+                if isinstance(h, dict) and h.get('state') == 'pending']
+    if handoffs:
+        answer['pending_handoffs'] = [{k: v for k, v in h.items() if k != 'created_at'} for h in handoffs]
     if not running:
         answer['note'] = 'No routed work is running now.'
     return answer

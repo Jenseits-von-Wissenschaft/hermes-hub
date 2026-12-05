@@ -69,7 +69,7 @@ def test_hermes_routing_reads_routing_status_only(home):
         answer, _ = _ask(service, action='updates')
         assert [c['step'] for c in answer['changes']] == ['code']
         answer, is_error = _ask(service, action='cancel', workflow_id='wf-build')
-        assert is_error and 'status and updates' in answer['error']
+        assert is_error and 'status, updates, handoff and withdraw' in answer['error']
         assert all(call == {'action': 'status'} for call in state['calls']) and len(state['calls']) == 2
         log = (serve.serve_dir(home, 'claude-code') / serve.CALLS).read_text()
         assert [json.loads(line)['action'] for line in log.splitlines()] == ['status', 'updates', 'cancel']
@@ -84,3 +84,48 @@ def test_without_routing_the_tool_says_so(home):
         assert is_error and answer['error'] == serve.NO_ROUTING
     finally:
         service.stop()
+
+
+def test_a_handoff_is_proposed_through_routing_with_the_sessions_folder(home):
+    calls = []
+
+    def routing(arguments):
+        calls.append(arguments)
+        if arguments['action'] == 'handoff_propose':
+            return json.dumps({'handoff_id': 'h-0123abcd', 'state': 'pending', 'start': '/routing handoff h-0123abcd'})
+        if arguments['action'] == 'handoff_withdraw':
+            return json.dumps({'handoff_id': arguments['handoff_id'], 'state': 'withdrawn'})
+        return json.dumps(_status())
+    service = serve.Service(home, ['claude-code'], find_process=lambda harness, pid: PROCESS, delay=None,
+                            routing=routing).start()
+    sessions.turn_on(home, 'claude-code:s1', harness='claude-code', cwd='/Users/u/Projects/parser', process=PROCESS)
+    try:
+        answer, is_error = _ask(service, action='handoff', text='Port the parser; Codex codes, Opus reviews.')
+        assert not is_error and 'type /routing handoff h-0123abcd in a Hermes chat' in answer['tell_the_user']
+        assert calls[0] == {'action': 'handoff_propose', 'text': 'Port the parser; Codex codes, Opus reviews.',
+                            'origin': {'harness': 'claude-code', 'label': 'Claude Code',
+                                       'cwd': '/Users/u/Projects/parser'}}
+        answer, is_error = _ask(service, action='withdraw', handoff_id='h-0123abcd')
+        assert not is_error and answer['state'] == 'withdrawn'
+        assert _ask(service, action='handoff')[1] is True
+        assert 'at most' in _ask(service, action='handoff', text='x' * 9000)[0]['error']
+        assert len(calls) == 2
+    finally:
+        service.stop()
+
+
+def test_an_older_routing_says_it_has_no_handoffs(home):
+    service = _service(home, lambda arguments: json.dumps({'error': 'unsupported_action: handoff_propose'}))
+    try:
+        answer, is_error = _ask(service, action='handoff', text='do it')
+        assert is_error and '1.26.0' in answer['error']
+    finally:
+        service.stop()
+
+
+def test_pending_handoffs_show_in_the_status():
+    status = dict(_status(), handoffs=[{'handoff_id': 'h-1', 'state': 'pending', 'created_at': 1796436000.0,
+                                        'origin': {'label': 'Codex CLI'}, 'text': 'x'},
+                                       {'handoff_id': 'h-2', 'state': 'started', 'created_at': 1796436000.0}])
+    found = routing_view.summary(status)['pending_handoffs']
+    assert [h['handoff_id'] for h in found] == ['h-1'] and 'created_at' not in found[0] and found[0]['created']

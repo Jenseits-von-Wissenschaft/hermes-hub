@@ -3,6 +3,15 @@
 Installed in the author's Hermes: **0.5.0** (Dec 4, with kit 0.4.2), set up in ask mode for Codex CLI, Claude Code and
 Antigravity. No Hermes tools are switched on.
 
+## 0.6.0 (2026-12-04): hand work to routing from a session (HB3, slice 3)
+
+- **`hermes_routing` `handoff`** proposes work for routing (agent-routing 1.26.0): the instruction, with the
+  session's harness and folder. Routing only records it. You see it once on your next Hermes turn and in
+  `/routing handoff`, and you start it by typing `/routing handoff <id>` in a Hermes chat, which runs it as
+  `/routing start` would, with no second approval (your choice, Dec 4). The session is told the command to give you.
+- **`withdraw`** takes back a proposal that has not started. `status` lists pending handoffs.
+- With an older routing, `handoff` says that it needs 1.26.0.
+
 ## 0.5.0 (2026-12-04): your routed work in your sessions (HB3, slice 3, first part)
 
 - **`hermes_routing`**, the third tool of the `hermes` MCP server, while agent-routing is installed in Hermes:
@@ -14,8 +23,7 @@ Antigravity. No Hermes tools are switched on.
 - **Only through routing's own tool.** The hub asks `routing_workflow` for `status` through Hermes's dispatch, and
   nothing else (decision 61); it never imports routing. Without routing the tool says so, and the rest of the hub
   works as before.
-- **Not yet:** handing work to routing from a session, and steering routed steps. Both need routing's authority, and
-  the handoff waits for the user's choice of how it is approved.
+- **Not yet:** steering routed steps (it needs routing's authority). The handoff came in 0.6.0.
 
 ## 0.4.0 (2026-12-04): the Hermes tools you switch on, per harness (HB3, slice 2)
 

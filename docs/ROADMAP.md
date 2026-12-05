@@ -6,8 +6,9 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-04)
 
-- **HB3 slice 3 started (0.5.0).** `hermes_routing` shows routed work (status, updates) through routing's
-  `routing_workflow` status. The handoff waits for the user's choice of how it is approved (below, "HB3 slice 3").
+- **HB3 slice 3 (0.6.0 with routing 1.26.0).** `hermes_routing` shows routed work (status, updates) and proposes
+  handoffs, all through routing's `routing_workflow`. A handoff starts only with the user's typed
+  `/routing handoff <id>`, which runs as `/routing start` (the user's choice). Steering is not started (below).
 - **HB3 slice 2 (0.4.0, installed Dec 4).** `hermes_tool` lists, describes and runs the Hermes tools switched on
   per harness (`hermes hub tools`, or Settings → Plugins), all off at first. Results are under "HB3 slice 2" below.
   Slices 3 (`hermes_routing`) and 4 (the desktop page) follow.
@@ -281,7 +282,13 @@ in 0.52 s (no workflow running, the five that ended last, each step with its rou
 - **Handoff.** Routing's notices are injected as user messages that start a master turn (`notices.py`), so a
   harness agent's text must not take that path. `/routing start <text>` records a grant that releases without
   another approval, so a typed `/routing handoff <id>` built on it would release a plan written from a harness
-  agent's text. The choice of how a handoff is approved goes to the user.
+  agent's text.
+- **The user's choice (Dec 4): "Start at once".** Offered: approve the plan (`/routing approve` after a preview),
+  start at once, or paste it yourself (`/routing start <text>`, no routing change). Built in routing 1.26.0 and hub
+  0.6.0: `handoff_propose` and `handoff_withdraw` accept only calls with no Hermes conversation and not from a
+  worker; a proposal is shown once as `pre_llm_call` context, marked as a proposal the master must not plan or
+  start, and listed by `/routing handoff`; `/routing handoff <id>` runs it as `/routing start`. Proposals expire
+  after 7 days.
 
 ## On request (0.2.0, 2026-12-04)
 

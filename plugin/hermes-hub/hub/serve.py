@@ -29,7 +29,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import NAME, routing_view, sessions, switches
+from . import NAME, harnesses, routing_view, sessions, switches
 from .harness_kit import priors, rules
 from .harness_kit import server as kit
 
@@ -48,7 +48,8 @@ OFF = 'hermes: the user has switched their Hermes hub off in its settings.'
 INSTRUCTIONS = ("Hermes, the user's own agent, for this session, but only once the user has asked for it with "
                 "\"use my Hermes hub\": hermes_recall searches what Hermes remembers about the user; hermes_tool "
                 "lists, describes and runs the Hermes tools the user switched on for this harness; hermes_routing "
-                "shows the user's routed work (agent-routing) and what changed since this session last looked.")
+                "shows the user's routed work (agent-routing), what changed since this session last looked, and "
+                "proposes work for routing that only the user can start.")
 NO_ROUTING = ('hermes: agent-routing is not installed in Hermes, so there is no routed work to show. The rest of '
               'the hub works without it.')
 APPROVAL = ("hermes: {name} needs the user's approval in Hermes, and the hub never asks for approvals, so it did not "
@@ -75,12 +76,20 @@ TOOL = {
 
 ROUTING = {
     'description': ("The user's routed work in Hermes (agent-routing: workflows whose steps run on chosen models, many "
-                    "in Codex CLI, Claude Code or Antigravity), read only. action status (the default): the running "
-                    "workflows and the last that ended, with each step's model, state and summary; with workflow_id, "
-                    "that workflow in full. action updates: what changed since this session last looked."),
+                    "in Codex CLI, Claude Code or Antigravity). action status (the default): the running workflows, "
+                    "the last that ended and pending handoffs, with each step's model, state and summary; with "
+                    "workflow_id, that workflow in full. action updates: what changed since this session last looked. "
+                    "action handoff: propose work for routing (text: the instruction, as the user would give it); only "
+                    "the user can start it, by typing the command it returns in Hermes. action withdraw: take back a "
+                    "proposal that has not started (handoff_id)."),
     'inputSchema': {'type': 'object', 'properties': {
-        'action': {'type': 'string', 'enum': ['status', 'updates'], 'description': 'status (default) or updates'},
-        'workflow_id': {'type': 'string', 'description': 'status: one workflow in full'}}}}
+        'action': {'type': 'string', 'enum': ['status', 'updates', 'handoff', 'withdraw'],
+                   'description': 'status (default), updates, handoff or withdraw'},
+        'workflow_id': {'type': 'string', 'description': 'status: one workflow in full'},
+        'text': {'type': 'string', 'description': 'handoff: the work for routing, as an instruction (at most 8000 '
+                                                  'characters)'},
+        'handoff_id': {'type': 'string', 'description': 'withdraw: the proposal to take back'}}}}
+HANDOFF_TEXT = 8000
 
 
 def routing_call(arguments):
@@ -260,6 +269,13 @@ class HubBridge(kit.Bridge):
             return True
         return sessions.on_for_process(self.home, self.harness, self.process_of(request.get('peer_pid')))
 
+    def caller_session(self, request):
+        """The sessions.json entry of the calling session ({'cwd', ...}), or {}."""
+        conversation = self._conversation(request)
+        if conversation:
+            return sessions.load(self.home).get(sessions.key('antigravity', {'conversationId': conversation})) or {}
+        return sessions.entry_for_process(self.home, self.harness, self.process_of(request.get('peer_pid'))) or {}
+
     def caller(self, request):
         """Which session calls: its Antigravity conversation, else its harness process (for updates)."""
         conversation = self._conversation(request)
@@ -339,8 +355,10 @@ class HubBridge(kit.Bridge):
         return self._record('hermes_routing', str(action)[:40], started, text)
 
     def _routing_text(self, action, arguments, request):
-        if action not in ('status', 'updates'):
-            return json.dumps({'error': f'hermes: hermes_routing has status and updates, not {action}'})
+        if action not in ('status', 'updates', 'handoff', 'withdraw'):
+            return json.dumps({'error': f'hermes: hermes_routing has status, updates, handoff and withdraw, not {action}'})
+        if action in ('handoff', 'withdraw'):
+            return self._handoff_text(action, arguments, request)
         raw = self.routing({'action': 'status'})
         if raw is None:
             return json.dumps({'error': NO_ROUTING})
@@ -364,6 +382,39 @@ class HubBridge(kit.Bridge):
         answer = {'since': routing_view._when(since), 'changes': found}
         if not found:
             answer['note'] = 'Nothing changed since then.'
+        return json.dumps(answer)
+
+    def _handoff_text(self, action, arguments, request):
+        if action == 'withdraw':
+            handoff_id = str(arguments.get('handoff_id') or '').strip()[:40]
+            if not handoff_id:
+                return json.dumps({'error': 'hermes: withdraw needs the handoff_id that handoff returned'})
+            call = {'action': 'handoff_withdraw', 'handoff_id': handoff_id}
+        else:
+            text = str(arguments.get('text') or '').strip()
+            if not text:
+                return json.dumps({'error': 'hermes: handoff needs text: the work for routing, as an instruction'})
+            if len(text) > HANDOFF_TEXT:
+                return json.dumps({'error': f'hermes: a handoff is at most {HANDOFF_TEXT} characters'})
+            origin = {'harness': self.harness, 'label': harnesses.LABELS.get(self.harness, self.harness)}
+            cwd = self.caller_session(request).get('cwd')
+            if cwd:
+                origin['cwd'] = cwd
+            call = {'action': 'handoff_propose', 'text': text, 'origin': origin}
+        raw = self.routing(call)
+        if raw is None:
+            return json.dumps({'error': NO_ROUTING})
+        try:
+            answer = json.loads(raw)
+        except (TypeError, ValueError):
+            answer = {'error': str(raw)[:300]}
+        if not isinstance(answer, dict):
+            answer = {'error': str(answer)[:300]}
+        if 'unsupported_action' in str(answer.get('error') or ''):
+            return json.dumps({'error': 'hermes: this agent-routing has no handoffs yet (they come with 1.26.0)'})
+        if action == 'handoff' and answer.get('handoff_id'):
+            answer['tell_the_user'] = (f"To start it, type {answer.get('start') or '/routing handoff ' + answer['handoff_id']} "
+                                       'in a Hermes chat. Hermes also shows it on your next turn there.')
         return json.dumps(answer)
 
     def _tool_text(self, name, action, arguments, call_id):

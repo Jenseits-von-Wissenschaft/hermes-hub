@@ -99,6 +99,12 @@ def turn_on(home, session, *, harness, cwd, process=None, now=None):
 
 def on_for_process(home, harness, process):
     """Whether a session the user turned the hub on in runs in this harness process ({'pid', 'started'})."""
+    return entry_for_process(home, harness, process) is not None
+
+
+def entry_for_process(home, harness, process):
+    """The newest session the user turned the hub on in that runs in this harness process, or None."""
     if not process:
-        return False
-    return any(entry.get('harness') == harness and entry.get('process') == process for entry in load(home).values())
+        return None
+    found = [entry for entry in load(home).values() if entry.get('harness') == harness and entry.get('process') == process]
+    return max(found, key=lambda entry: float(entry.get('at') or 0)) if found else None
