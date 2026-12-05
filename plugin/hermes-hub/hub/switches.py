@@ -1,7 +1,7 @@
 """Which Hermes tools the user switched on for each harness, and the list of tools the hub can serve.
 
-- **Switches.** One plugin setting per harness, ``tools_codex_cli``, ``tools_claude_code`` and ``tools_antigravity``
-  (Settings → Plugins → hermes-hub, or ``hermes hub tools <harness> on|off <name>``), each a list. An entry names a
+- **Switches.** One plugin setting per harness, ``tools_codex_cli``, ``tools_claude_code``, ``tools_antigravity`` and
+  ``tools_opencode`` (Settings → Plugins → hermes-hub, or ``hermes hub tools <harness> on|off <name>``), each a list. An entry names a
   tool (``vision_analyze``), a whole toolset (``web``, ``mcp-obsidian``) or ``connections`` (connected accounts, read
   only). All start empty: only ``hermes_recall`` is on until the user switches more on (decision 54).
 - **Catalogue.** The gateway writes the tools it can serve to ``serve/catalogue.json`` (name, toolset, one line of

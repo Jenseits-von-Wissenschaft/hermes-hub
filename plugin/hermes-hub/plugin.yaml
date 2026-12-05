@@ -1,9 +1,9 @@
 manifest_version: 2
 name: hermes-hub
-version: 0.7.1
-description: Hermes in your own coding sessions, as you choose per harness (Off, When I ask, Always). Say "use my Hermes hub" in Codex CLI, Claude Code or Antigravity, and the session gets your Hermes priors (working style, memory, a Hindsight recall) and the hub's tools (a Hindsight search, the Hermes tools you switch on per harness, and your routed work if you use agent-routing).
+version: 0.8.0
+description: Hermes in your own coding sessions, as you choose per harness (Off, When I ask, Always). Say "use my Hermes hub" in Codex CLI, Claude Code, Antigravity or OpenCode, and the session gets your Hermes priors (working style, memory, a Hindsight recall) and the hub's tools (a Hindsight search, the Hermes tools you switch on per harness, and your routed work if you use agent-routing).
 requires_hermes: ">=0.23.0"
-tags: [harness, codex, claude-code, antigravity, memory, mcp]
+tags: [harness, codex, claude-code, antigravity, opencode, memory, mcp]
 provides_tools: []
 provides_hooks: []
 config_schema:
@@ -11,7 +11,7 @@ config_schema:
     type: bool
     default: true
     label: Serve your sessions
-    description: The hub's tools in your Codex CLI, Claude Code and Antigravity sessions, for the sessions you turned the hub on in ("use my Hermes hub"). Off, every call is refused at once; the priors hook is not affected.
+    description: The hub's tools in your Codex CLI, Claude Code, Antigravity and OpenCode sessions, for the sessions you turned the hub on in ("use my Hermes hub"). Off, every call is refused at once; the priors hook is not affected.
   use_codex_cli:
     type: str
     choices: ["off", "ask", "always"]
@@ -30,6 +30,12 @@ config_schema:
     default: ask
     label: Antigravity uses the hub
     description: off (sessions get nothing from Hermes), ask (say "use my Hermes hub" in a session to bring Hermes in) or always (every new session starts with your priors and the Hermes tools). Applies at once, with no setup. "stop using my Hermes hub" ends it for one session.
+  use_opencode:
+    type: str
+    choices: ["off", "ask", "always"]
+    default: ask
+    label: OpenCode uses the hub
+    description: off (sessions get nothing from Hermes), ask (say "use my Hermes hub" in a session to bring Hermes in) or always (every new session starts with your priors and the Hermes tools). Applies at once, with no setup. "stop using my Hermes hub" ends it for one session.
   tools_codex_cli:
     type: list
     default: []
@@ -45,3 +51,8 @@ config_schema:
     default: []
     label: Hermes tools for Antigravity
     description: The Hermes tools Antigravity sessions get through hermes_tool, once you turn the hub on in a session. Name a tool (vision_analyze), a toolset (web, mcp-obsidian) or connections (your connected accounts, read only). Shell, files, code, memory writes, sending and approvals are never served. The table on the Hermes hub page (or hermes hub tools) lists what can be switched on.
+  tools_opencode:
+    type: list
+    default: []
+    label: Hermes tools for OpenCode
+    description: The Hermes tools OpenCode sessions get through hermes_tool, once you turn the hub on in a session. Name a tool (vision_analyze), a toolset (web, mcp-obsidian) or connections (your connected accounts, read only). Shell, files, code, memory writes, sending and approvals are never served. The table on the Hermes hub page (or hermes hub tools) lists what can be switched on.

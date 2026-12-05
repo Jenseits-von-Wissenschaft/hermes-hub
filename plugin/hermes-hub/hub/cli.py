@@ -12,7 +12,7 @@ my Hermes hub" in a session, for the rest of it) or always (every new session st
 with no setup and no restart; "stop using my Hermes hub" turns the hub off for the rest of one session. The same
 choice is on Settings → Plugins → hermes-hub.
 
-Harnesses: codex-cli (codex), claude-code (claude), antigravity (agy). Tools: each session the hub is on in gets
+Harnesses: codex-cli (codex), claude-code (claude), antigravity (agy), opencode. Tools: each session the hub is on in gets
 ``hermes_recall``, and through ``hermes_tool`` the Hermes tools switched on for its harness (none at first). The same
 switches are on Settings → Plugins → hermes-hub.
 """
@@ -309,7 +309,7 @@ def run(args, places=None, ctx=None):
 def setup_parser(parser):
     parser.add_argument('action', nargs='?', choices=('status', 'priors', 'setup', 'undo', 'use', 'tools'),
                         default='status')
-    parser.add_argument('harness', nargs='?', help='setup/undo/use/tools: codex-cli, claude-code or antigravity')
+    parser.add_argument('harness', nargs='?', help='setup/undo/use/tools: codex-cli, claude-code, antigravity or opencode')
     parser.add_argument('rest', nargs='*', help='use: off|ask|always; tools: on|off, then tool, toolset or '
                         'connections names')
     parser.add_argument('--mode', choices=harnesses.MODES, help='setup: the choice to start with, ask (the default: '

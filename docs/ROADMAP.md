@@ -6,6 +6,12 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-04)
 
+- **Step 6 started: OpenCode built (0.8.0), not installed.** One plugin file, which OpenCode loads by itself, gives
+  the priors and adds the `hermes` server; the server goes by the session id OpenCode sends with each call. Checked
+  live in a scratch project (below, "Step 6: OpenCode"). Setup on the user's real OpenCode, and the restart of its
+  background service, wait for the user. Kimi Code is set aside (the user, Dec 4); Qwen Code follows its sign-in.
+- **0.7.1 installed** (the tool table on the Hub page, with a dropdown per harness and Refresh list); the user saw the
+  page and its settings.
 - **Slice 4 built (0.7.0).** Off, When I ask or Always per harness, applied at once (the Hub page's segmented
   control, `hermes hub use`, or the dropdown in Agent settings); hooks with no mode; "stop using my Hermes hub" for one
   session. Installed Dec 4 at the user's word; all three harnesses set up again with the 0.7.0 hooks, each on When I
@@ -42,7 +48,7 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 | --- | --- | --- |
 | **HB2. Priors in the user's own sessions** | `hermes-priors` and `hermes hub setup <harness>` with undo, for Codex CLI, Claude Code and Antigravity; no Hermes process involved | The user opens a session in each, and it knows them; undo restores the backups |
 | **HB3. The hub server** (started Dec 4, design below) | The gateway serves `hermes` to the user's sessions: recall on demand, the chosen Hermes tools per harness (round 10, 68), and with routing installed its status, updates, handoff and steering of routed steps. A settings page ("Hub") and `hermes hub`: harnesses, tool switches, priors preview, recent calls, off switch | A probe that hub calls never hold the gateway; a live check in one harness |
-| **Step 6. More harnesses** | Kimi Code (`[[hooks]]` and `mcp.json`) and OpenCode (a plugin and `mcp`), then Qwen Code after its sign-in | One live session each |
+| **Step 6. More harnesses** (started Dec 4) | OpenCode (a plugin: built in 0.8.0), then Qwen Code after its sign-in; Kimi Code set aside (the user, Dec 4) | One live session each |
 | **HB4. Write-back** | After a week of use: a shared bank, banks per repository, or none | The user's decision |
 
 ## Decisions carried over (rounds 8–10)
@@ -427,6 +433,49 @@ Say "use my Hermes hub" in a session to bring Hermes in.
   `hermes_recall` answered in 2.3 s, $0.006.
 - The desktop app had not yet copied the Hub page (`desktop-plugins/hermes-hub`) right after the install; it does
   so when it loads plugins again.
+
+## Step 6: OpenCode (0.8.0, 2026-12-04)
+
+### Facts (OpenCode 2.0.32, probed in a scratch project)
+
+- **No command hooks; JS plugins.** OpenCode loads every `.js` file in `~/.config/opencode/plugins` (and a project's
+  `.opencode/plugins`) by itself. A plain default export `{id, setup(ctx)}` works, with no package to install.
+- **The `context` hook** (`ctx.session.hook("context", …)`) runs before every model call of a session, tool
+  continuations too, with `sessionID`, `messages` (each user message has an `id`, `role` and `content` parts) and
+  `system`. Text pushed onto `system` reaches the model (it repeated a word given only there) and stays out of the
+  transcript. The `prompt` hook also sees the prompt, but `context` alone covers every way a prompt arrives.
+- **MCP from a plugin.** `ctx.mcp.transform((servers) => servers.set(name, config))` adds a server
+  (`{type: "local", command: [...]}`) that connects like one from `opencode.json`; tools reach the model through
+  OpenCode's code mode (`tools.hermes.hermes_recall(...)`).
+- **The session in each call.** Every `tools/call` carries `_meta["ai.opencode/sessionID"]`, the same id the hooks
+  see, code mode included.
+- **One background service** (`opencode serve --service`) runs every session; `--standalone` gives a run its own
+  server. The plugin and the MCP servers live in the service, so no process stands for one session.
+- **`opencode run` waits on an open stdin.** With nothing piped in, close it (`< /dev/null`).
+- A fresh server connects its MCP servers a moment after the first model call: in a new standalone run, the model's
+  first call may find the tool unknown. The long-running service has them connected.
+
+### Design (0.8.0)
+
+- Setup writes the plugin `~/.config/opencode/plugins/hermes-hub.js`, generated with the hub's paths, and nothing
+  else; undo deletes it. A file of that name that is not the hub's (no `// hermes-hub:` first line) stops setup.
+- On a turn's first model call (a user message id it has not seen), the plugin runs `hermes-priors --event
+  session` the first time it sees the session (resume when the session has earlier prompts) and `--event prompt`
+  when the prompt says "my hermes". `hermes-priors` prints `{system, keep, clear}`: kept text goes with every model
+  call of the session, other text with this turn's calls only; `clear` drops kept text ("stop using my Hermes hub").
+- The server takes the session from the meta alone for OpenCode (`serve.META_ONLY`); `sessions.harness_process`
+  returns None for it, so no process is recorded.
+- Known limit: an OpenCode subagent has a session of its own, so under When I ask the hub is not on in it.
+
+### Live check (scratch project and Hermes home, DeepSeek Flash)
+
+- Turn 1, "Please use my Hermes hub …": the plugin loaded, `hermes` connected with 3 tools, the priors came (6,723
+  characters; recall empty, since the scratch home has no Hindsight), and the model described the user's answer
+  style from them. `hermes_recall` through code mode was answered for that session.
+- Turn 2, the same session in a new OpenCode process: the plugin saw it as resumed and gave the priors again, then
+  "Stop using my Hermes hub" turned it off (`stopped` in `sessions.json`).
+- Turn 3: `hermes_recall` in that session was refused with the off-session message (`off-session` in `calls.jsonl`).
+- Not yet: the user's real OpenCode, with the gateway serving `opencode`.
 
 ## On request (0.2.0, 2026-12-04)
 

@@ -1,7 +1,33 @@
 # Changelog
 
-Installed in the author's Hermes: **0.7.0** (Dec 4, with routing 1.26.0). Codex CLI, Claude Code and Antigravity are set
-up again with the 0.7.0 hooks, each on When I ask. No Hermes tools are switched on.
+Installed in the author's Hermes: **0.7.1** (Dec 4). Codex CLI, Claude Code and Antigravity are set up with the 0.7.0
+hooks, each on When I ask. No Hermes tools are switched on.
+
+## 0.8.0 (2026-12-04): OpenCode (step 6)
+
+- **OpenCode is the fourth harness** (`hermes hub setup opencode`). OpenCode has no command hooks, so setup writes
+  one file, the hub's plugin `~/.config/opencode/plugins/hermes-hub.js`, which OpenCode loads by itself. The plugin
+  adds the `hermes` MCP server through OpenCode's plugin API (`ctx.mcp.transform`), so no OpenCode config file
+  changes, and undo deletes the file. Setup refuses to replace a file of that name that is not the hub's.
+- **How it gives the priors.** On the first model call of each turn (OpenCode's `context` hook), the plugin runs
+  `hermes-priors`: the first time it sees a session (`source` resume when the session has earlier prompts), and when
+  the prompt mentions "my hermes". It adds what that prints to the session's system prompt. OpenCode keeps that text
+  out of the transcript, so the plugin adds the kept text to every model call of the session, and a turn's own text
+  (a recall when asked again, the "turned off" note) to that turn only. `hermes-priors` prints
+  `{system, keep, clear}` for OpenCode; a session resumed after OpenCode's service restarted gets the priors again,
+  with a lead that says the hub is on since the user asked.
+- **Which session calls.** OpenCode runs every session in one background service, so no process names a session.
+  OpenCode sends the session id with every MCP call (`ai.opencode/sessionID`, code mode too), and the server goes by
+  that alone for OpenCode (`serve.META_SESSION`, `META_ONLY`); the hub records no process for OpenCode sessions.
+- **Settings.** `use_opencode` and `tools_opencode`, on the Hub page like the others.
+- **Kit 0.5.0.** `places` knows OpenCode: its MCP entry (`opencode_server`), and what `session_context` returns
+  for it.
+- **Live check** (OpenCode 2.0.32, DeepSeek Flash, a scratch project and a scratch Hermes home, the hub's server run
+  from the working tree): "use my Hermes hub" gave the priors (6,723 characters) and the model described the user's
+  answer style from them; `hermes_recall` through OpenCode's code mode was answered for that session; in the same
+  session, resumed by a new OpenCode process, "stop using my Hermes hub" turned it off, and the next `hermes_recall`
+  was refused as off-session. `opencode run` needs its stdin closed (`< /dev/null`) when nothing is piped in, or it
+  waits.
 
 ## 0.7.1 (2026-12-04): the tools you can switch on, as a table
 

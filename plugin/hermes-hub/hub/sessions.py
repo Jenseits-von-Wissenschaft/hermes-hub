@@ -6,7 +6,8 @@ comes from a session that is on: the hook and the harness's MCP server are both 
 process (probed on 2026-12-04 with Claude Code 2.1.332, Codex CLI 0.171.0 and Antigravity CLI 1.5.24), so the
 nearest ancestor named like the harness (``PROCESS_NAMES``), with its start time against a reused pid, names the
 session. The Antigravity app runs many conversations in one process; there the conversation id that Antigravity
-sends with each MCP call names it instead.
+sends with each MCP call names it instead. OpenCode runs every session in one background service, so only the
+session id it sends with each MCP call (``ai.opencode/sessionID``) names one, and the hub records no process for it.
 
 Standard library only: the hook runs this on whatever python3 it finds, without Hermes.
 """
@@ -69,6 +70,8 @@ def process_of(pid):
 def harness_process(harness, pid=None):
     """{'pid', 'started'} of the nearest ancestor of ``pid`` (this process by default) named like the harness."""
     names = PROCESS_NAMES.get(harness, ())
+    if not names:  # OpenCode: one background service runs every session, so its process names none of them
+        return None
     pid = os.getpid() if pid is None else int(pid)
     for _ in range(HOPS):
         if pid <= 1:

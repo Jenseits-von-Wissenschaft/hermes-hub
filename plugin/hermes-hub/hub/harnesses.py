@@ -5,6 +5,7 @@
 | Codex CLI | hook groups in ``$CODEX_HOME/hooks.json`` (``~/.codex``) | after the user trusts the hooks once in Codex (``/hooks``): Codex runs no new or changed hook before that |
 | Claude Code | the plugin ``hermes-hub`` from a local marketplace in the hub's data folder, installed at user scope with Claude Code's own ``claude plugin`` commands (Claude Code keeps its own copy in ``plugins/cache``), so ``settings.json`` gets only Claude Code's own records | the next session |
 | Antigravity | the plugin ``hermes-hub``, installed with ``agy plugin install`` into ``~/.gemini/config/plugins`` | the next conversation, in the CLI and in the Antigravity app, which shares that folder |
+| OpenCode | one file, the plugin ``~/.config/opencode/plugins/hermes-hub.js``, which OpenCode loads by itself; it adds the ``hermes`` MCP server through OpenCode's plugin API, so no OpenCode config file changes | once OpenCode's background service has loaded it (``opencode service restart``) |
 
 The hooks run ``bin/hermes-priors`` (``priors_cli.py``). From 0.7.0 setup installs both, with no mode in their
 commands: a session-start hook (new, cleared and compacted sessions, never resumed ones) and a prompt hook (Codex CLI
@@ -12,6 +13,8 @@ and Claude Code ``UserPromptSubmit``, Antigravity ``PreInvocation``). Each run g
 Off, When I ask or Always), so changing it never touches the harness again: no setup, no Codex re-trust. Setup's
 ``--mode`` (ask or always) sets that choice and is kept in ``setup.json``; hooks set up by 0.2.0 to 0.6.0 named
 their mode and had one hook only, so they need setup once more for every choice to apply (``status``: ``hooks``).
+OpenCode has no command hooks: its plugin runs ``hermes-priors`` itself on a turn's first model call
+(``opencode_text``).
 
 Backups: before its first change to a harness, setup copies every file it or the harness's own commands may change
 to ``<home>/backups/hermes-hub-<harness>-<time>/`` with a manifest, and ``setup.json`` in the hub's data folder
@@ -36,6 +39,7 @@ import time
 from pathlib import Path
 
 from . import NAME, VERSION, use
+from .harness_kit import places as kit_places
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 DATA = Path('plugin-data') / NAME
@@ -52,10 +56,11 @@ TOOLS_SECONDS = 900
 TOML_BEGIN = f'# {NAME} begin: the hub\'s `hermes` MCP server (hermes hub undo codex removes this block)'
 TOML_END = f'# {NAME} end'
 TOML_BLOCK = re.compile(r'\n?' + re.escape(TOML_BEGIN) + r'.*?' + re.escape(TOML_END) + r'\n?', re.S)
-HARNESSES = ('codex-cli', 'claude-code', 'antigravity')
-LABELS = {'codex-cli': 'Codex CLI', 'claude-code': 'Claude Code', 'antigravity': 'Antigravity'}
+HARNESSES = ('codex-cli', 'claude-code', 'antigravity', 'opencode')
+LABELS = {'codex-cli': 'Codex CLI', 'claude-code': 'Claude Code', 'antigravity': 'Antigravity', 'opencode': 'OpenCode'}
 ALIASES = {'codex': 'codex-cli', 'claude': 'claude-code', 'agy': 'antigravity'}
-BINARIES = {'codex-cli': 'codex', 'claude-code': 'claude', 'antigravity': 'agy'}
+BINARIES = {'codex-cli': 'codex', 'claude-code': 'claude', 'antigravity': 'agy', 'opencode': 'opencode'}
+OPENCODE_MARK = f'// {NAME}: '  # the first line of the hub's OpenCode plugin
 DESCRIPTION = "Hermes hub: the user's working style and Hermes memory in their own sessions (read only)."
 WHEN = {'ask': 'when you ask for it in a prompt ("use my Hermes hub")',
         'always': 'at the start of every new, cleared or compacted session'}
@@ -93,6 +98,7 @@ class Places:
         self.codex = Path(self.environ.get('CODEX_HOME') or user / '.codex')
         self.claude = Path(self.environ.get('CLAUDE_CONFIG_DIR') or user / '.claude')
         self.gemini = user / '.gemini' / 'config'
+        self.opencode = Path(self.environ.get('XDG_CONFIG_HOME') or user / '.config') / 'opencode'
         self.data = self.home / DATA
 
     def binary(self, harness):
@@ -100,8 +106,11 @@ class Places:
         found = shutil.which(name, path=self.environ.get('PATH'))
         if found:
             return found
-        fallback = self.user / '.local' / 'bin' / name  # the installers' place; a GUI's PATH may lack it
-        return str(fallback) if fallback.is_file() and os.access(fallback, os.X_OK) else None
+        for fallback in (self.user / '.local' / 'bin' / name,  # the installers' places; a GUI's PATH may lack them
+                         self.user / f'.{name}' / 'bin' / name):  # OpenCode's: ~/.opencode/bin
+            if fallback.is_file() and os.access(fallback, os.X_OK):
+                return str(fallback)
+        return None
 
     def spec(self, harness):
         """The spec file the harness's ``hermes`` MCP server reads, written by the hub's server in the gateway."""
@@ -564,12 +573,174 @@ def agy_undo(places, record):
     return said
 
 
+# --- OpenCode ----------------------------------------------------------------------------------------------------
+# OpenCode 2 loads every .js file in ~/.config/opencode/plugins by itself (probed with 2.0.32 on 2026-12-04): a
+# plugin is a default export {id, setup(ctx)}. Its session ``context`` hook runs before every model call of a session
+# and may add system text, which OpenCode keeps out of the transcript; ``ctx.mcp.transform`` adds an MCP server.
+
+OPENCODE_PLUGIN = r"""__MARK__the Hermes hub in OpenCode. `hermes hub setup opencode` wrote this file;
+// `hermes hub undo opencode` removes it. Generated: edits are lost at the next setup.
+//
+// On the first model call of each turn it runs the hub's hermes-priors (the first time it sees a session, and
+// when the prompt mentions "my hermes"), then adds what that printed to the session's system prompt: kept text on
+// every later call too, other text for that turn only. It also adds the `hermes` MCP server, whose tools the hub
+// answers only for sessions it is on in (OpenCode names the session in each call).
+import { spawn } from "node:child_process"
+
+const LAUNCHER = __LAUNCHER__
+const ARGS = __ARGS__
+const SERVER = __SERVER__
+const ASKS = /my\s+hermes/i
+const WAIT_MS = __WAIT__
+const KEEP_SESSIONS = 500
+
+function priors(event, payload) {
+  return new Promise((resolve) => {
+    let out = ""
+    let done = false
+    let child
+    const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try {
+        resolve(out.trim() ? JSON.parse(out) : null)
+      } catch {
+        resolve(null)
+      }
+    }
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL") } catch {}
+      out = ""
+      finish()
+    }, WAIT_MS)
+    try {
+      child = spawn(LAUNCHER, [...ARGS, "--event", event], { stdio: ["pipe", "pipe", "ignore"] })
+    } catch {
+      return finish()
+    }
+    child.stdout.on("data", (chunk) => { out += chunk })
+    child.on("error", () => { out = ""; finish() })
+    child.on("close", finish)
+    child.stdin.on("error", () => {})
+    child.stdin.end(JSON.stringify(payload))
+  })
+}
+
+function text(message) {
+  const parts = Array.isArray(message.content) ? message.content : []
+  return parts.filter((part) => part && part.type === "text" && typeof part.text === "string")
+    .map((part) => part.text).join("\n")
+}
+
+function apply(state, output) {
+  if (!output || typeof output.system !== "string") return
+  if (output.clear) state.keep = null
+  if (output.keep) state.keep = output.system
+  else state.turn = output.system
+}
+
+export default {
+  id: "hermes-hub",
+  async setup(ctx) {
+    try {
+      ctx.mcp.transform((servers) => { servers.set("hermes", SERVER) })
+    } catch {}
+    const seen = new Map()
+    ctx.session.hook("context", async (event) => {
+      const users = (event.messages || []).filter((message) => message && message.role === "user")
+      const last = users[users.length - 1]
+      let state = seen.get(event.sessionID)
+      if (last && (!state || state.message !== last.id)) {
+        const first = !state
+        state = state || { keep: null }
+        state.message = last.id
+        state.turn = null
+        seen.delete(event.sessionID)
+        seen.set(event.sessionID, state)
+        if (seen.size > KEEP_SESSIONS) seen.delete(seen.keys().next().value)
+        const prompt = text(last)
+        const payload = { session_id: event.sessionID, cwd: (ctx.location && ctx.location.directory) || "", prompt,
+                          source: users.length > 1 ? "resume" : "startup" }
+        if (first) apply(state, await priors("session", payload))
+        if (ASKS.test(prompt)) apply(state, await priors("prompt", payload))
+      }
+      if (state && state.keep) event.system.push({ type: "text", text: state.keep })
+      if (state && state.turn) event.system.push({ type: "text", text: state.turn })
+    })
+  },
+}
+"""
+
+
+def opencode_plugin(places):
+    return places.opencode / 'plugins' / f'{NAME}.js'
+
+
+def opencode_text(places):
+    """The hub's OpenCode plugin, with the hub's own paths in it."""
+    args = ['--harness', 'opencode']
+    if places.home.resolve() != (places.user / '.hermes').resolve():
+        args += ['--home', str(places.home)]
+    server = places.tools_server('opencode')
+    return (OPENCODE_PLUGIN.replace('__MARK__', OPENCODE_MARK)
+            .replace('__LAUNCHER__', json.dumps(str(places.plugin_dir / 'bin' / 'hermes-priors')))
+            .replace('__ARGS__', json.dumps(args))
+            .replace('__SERVER__', json.dumps(kit_places.opencode_server([server['command'], *server['args']])))
+            .replace('__WAIT__', str(HOOK_SECONDS * 1000)))
+
+
+def opencode_files(places):
+    return []  # no file of the user's or OpenCode's changes: the plugin file is the hub's own
+
+
+def opencode_present(places):
+    try:
+        return opencode_plugin(places).read_text().startswith(OPENCODE_MARK)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def opencode_setup(places, *, mode='always'):
+    target = opencode_plugin(places)
+    if not places.binary('opencode'):
+        raise SetupError('OpenCode (`opencode`) is not installed, on PATH or in ~/.opencode/bin')
+    if target.exists() and not opencode_present(places):
+        raise SetupError(f'{target} exists and is not from the hub: move it away first')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    spare = target.with_name(f'.{target.name}.{os.getpid()}')
+    spare.write_text(opencode_text(places))
+    os.replace(spare, target)
+    first = ('In a new OpenCode session, ask for it: "use my Hermes hub".' if mode == 'ask' else
+             'Start a new OpenCode session: its first model call gets the Hermes priors.')
+    return ([f'Wrote {target} (the `hermes` MCP server, and the Hermes priors on a turn\'s first model call; '
+             f'{BOTH})'],
+            ['OpenCode runs sessions in a background service, which loads plugins when it starts: '
+             '`opencode service restart` once (it ends the sessions running in it). ' + first])
+
+
+def opencode_undo(places, record):
+    target = opencode_plugin(places)
+    if opencode_present(places):
+        target.unlink()
+        return [f'{target}: removed. `opencode service restart` drops it from a running OpenCode']
+    if target.exists():
+        return [f'{target}: not from the hub now, left alone']
+    return [f'{target}: absent']
+
+
+def _opencode_clean(data):
+    return data
+
+
 # --- the commands ------------------------------------------------------------------------------------------------
 
-FILES = {'codex-cli': codex_files, 'claude-code': claude_files, 'antigravity': agy_files}
-CLEAN = {'codex-cli': _codex_clean, 'claude-code': _claude_clean, 'antigravity': _agy_clean}
-PRESENT = {'codex-cli': codex_present, 'claude-code': claude_present, 'antigravity': agy_present}
-UNDO = {'codex-cli': codex_undo, 'claude-code': claude_undo, 'antigravity': agy_undo}
+FILES = {'codex-cli': codex_files, 'claude-code': claude_files, 'antigravity': agy_files, 'opencode': opencode_files}
+CLEAN = {'codex-cli': _codex_clean, 'claude-code': _claude_clean, 'antigravity': _agy_clean,
+         'opencode': _opencode_clean}
+PRESENT = {'codex-cli': codex_present, 'claude-code': claude_present, 'antigravity': agy_present,
+           'opencode': opencode_present}
+UNDO = {'codex-cli': codex_undo, 'claude-code': claude_undo, 'antigravity': agy_undo, 'opencode': opencode_undo}
 
 
 def plan(places, harness, mode=None):
@@ -578,7 +749,7 @@ def plan(places, harness, mode=None):
     record = load_state(places.home).get(harness)
     mode = mode_of(mode or (record or {}).get('mode'))
     lines = [f"Back up to {places.home / 'backups'}/{NAME}-{harness}-<time>/: "
-             + ', '.join(str(p) for p in FILES[harness](places))
+             + (', '.join(str(p) for p in FILES[harness](places)) or 'nothing (no file of yours changes)')
              if not record else f"Keep the first backup ({record['backup']})",
              f'Choice: {use.LABELS[mode]}, the priors {WHEN[mode]} (hermes hub use changes it at once, later)']
     if harness == 'codex-cli':
@@ -589,9 +760,14 @@ def plan(places, harness, mode=None):
                   f'{json.dumps(claude_hooks(places))})',
                   f'claude plugin marketplace add {claude_marketplace(places)} --scope user',
                   f'claude plugin install {CLAUDE_ID} --scope user']
-    else:
+    elif harness == 'antigravity':
         lines += [f'Write the plugin {agy_source(places)} (hooks: {json.dumps(agy_hooks(places))})',
                   f'agy plugin install {agy_source(places)} → {agy_installed(places)}']
+    else:
+        lines += [f'Write the plugin {opencode_plugin(places)}: it adds the `hermes` MCP server '
+                  f'({json.dumps(places.tools_server("opencode"))}) and runs '
+                  f'{places.plugin_dir / "bin" / "hermes-priors"} on a turn\'s first model call',
+                  'Then: opencode service restart, so the background service loads it']
     return lines
 
 
@@ -619,8 +795,10 @@ def setup(places, harness, mode=None):
             done, after = codex_setup(places, mode)
         elif harness == 'claude-code':
             done, after = claude_setup(places, mode)
-        else:
+        elif harness == 'antigravity':
             done, after = agy_setup(places, ours='installed' in record, mode=mode)
+        else:
+            done, after = opencode_setup(places, mode=mode)
         record['mode'], record['hooks'] = mode, HOOKS
         if chosen or harness not in use.read(places.home):
             use.set_one(places.home, harness, mode)

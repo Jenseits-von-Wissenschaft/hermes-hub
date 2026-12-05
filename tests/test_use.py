@@ -42,7 +42,7 @@ def test_the_choice_comes_from_use_json_then_the_hook_then_setup(home):
     assert use.clean(False) == 'off' and use.clean(None) is None
     settings = {'use_codex_cli': 'off', 'use_antigravity': 'bogus'}
     assert use.from_settings(home, harnesses.HARNESSES, settings.get) == {
-        'codex-cli': 'off', 'claude-code': 'always', 'antigravity': 'ask'}
+        'codex-cli': 'off', 'claude-code': 'always', 'antigravity': 'ask', 'opencode': 'ask'}
 
 
 def test_off_gives_nothing_from_either_hook(home):

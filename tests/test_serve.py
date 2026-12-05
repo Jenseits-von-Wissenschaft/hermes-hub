@@ -2,7 +2,7 @@
 import json
 import threading
 
-from hermes_hub_plugin.hub import serve, sessions
+from hermes_hub_plugin.hub import harnesses, serve, sessions
 from hermes_hub_plugin.hub.harness_kit import proxy
 
 PROCESS = {'pid': 4242, 'started': 'Fri Dec  4 20:00:00 2026'}
@@ -93,7 +93,7 @@ def test_the_servers_start_in_the_gateway_only(home, monkeypatch):
     assert runtime.start(ctx, home, environ={'HERMES_KANBAN_TASK': 't'}, modules={'gateway.run': 1}) is None
     service = runtime.start(ctx, home, environ={}, modules={'gateway.run': 1})
     try:
-        assert set(service.bridges) == {'codex-cli', 'claude-code', 'antigravity'} and unloads[0] == service.stop
+        assert set(service.bridges) == set(harnesses.HARNESSES) and unloads[0] == service.stop
         assert len(unloads) == 2  # and the Mirror of the choices
         for stop in unloads:
             stop()

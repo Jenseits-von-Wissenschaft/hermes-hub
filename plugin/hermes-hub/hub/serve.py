@@ -94,6 +94,14 @@ ROUTING = {
 HANDOFF_TEXT = 8000
 
 
+# The ``_meta`` keys that name the calling session: the Antigravity app runs many conversations in one process, and
+# OpenCode every session in one background service (OpenCode 2.0.32 sends ``ai.opencode/sessionID`` with every
+# tools/call, code mode too; probed on 2026-12-04). Where no process names a session (META_ONLY), the meta alone does.
+META_SESSION = {'antigravity': ('antigravity.google/root_conversation_id', 'antigravity.google/conversation_id'),
+                'opencode': ('ai.opencode/sessionID',)}
+META_ONLY = ('opencode',)
+
+
 def routing_call(arguments):
     """routing's ``routing_workflow`` tool through Hermes's dispatch, or None while agent-routing is not loaded."""
     from tools.registry import registry
@@ -259,32 +267,39 @@ class HubBridge(kit.Bridge):
                 self.known[pid] = (now, process)
         return process
 
-    def _conversation(self, request):
-        """The Antigravity conversation a call names in its meta, or None."""
+    def _meta_session(self, request):
+        """The session a call names in its ``_meta`` (``sessions.json``'s key), or None: Antigravity's conversation,
+        OpenCode's session."""
         meta = request.get('meta') if isinstance(request.get('meta'), dict) else {}
-        found = meta.get('antigravity.google/root_conversation_id') or meta.get('antigravity.google/conversation_id')
-        return str(found)[:120] if self.harness == 'antigravity' and found else None
+        for name in META_SESSION.get(self.harness, ()):
+            if meta.get(name):
+                return f'{self.harness}:{str(meta[name])[:120]}'
+        return None
 
     def on(self, request):
         """Whether the call comes from a session the user turned the hub on in."""
-        conversation = self._conversation(request)
-        if conversation and sessions.is_on(self.home, sessions.key('antigravity', {'conversationId': conversation})):
+        session = self._meta_session(request)
+        if session and sessions.is_on(self.home, session):
             return True
+        if self.harness in META_ONLY:
+            return False
         return sessions.on_for_process(self.home, self.harness, self.process_of(request.get('peer_pid')))
 
     def caller_session(self, request):
         """The sessions.json entry of the calling session ({'cwd', ...}), or {}."""
-        conversation = self._conversation(request)
-        if conversation:
-            return sessions.load(self.home).get(sessions.key('antigravity', {'conversationId': conversation})) or {}
+        session = self._meta_session(request)
+        if session:
+            return sessions.load(self.home).get(session) or {}
+        if self.harness in META_ONLY:
+            return {}
         return sessions.entry_for_process(self.home, self.harness, self.process_of(request.get('peer_pid'))) or {}
 
     def caller(self, request):
-        """Which session calls: its Antigravity conversation, else its harness process (for updates)."""
-        conversation = self._conversation(request)
-        if conversation:
-            return f'antigravity:{conversation}'
-        process = self.process_of(request.get('peer_pid'))
+        """Which session calls: the session its meta names, else its harness process (for updates)."""
+        session = self._meta_session(request)
+        if session:
+            return session
+        process = None if self.harness in META_ONLY else self.process_of(request.get('peer_pid'))
         return f"{self.harness}:{process['pid']}:{process['started']}" if process else f'{self.harness}:unknown'
 
     def _note(self, request, why):

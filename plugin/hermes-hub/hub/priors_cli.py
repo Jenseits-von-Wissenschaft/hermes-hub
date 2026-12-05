@@ -1,6 +1,6 @@
 """hermes-priors: the Hermes priors for one of the user's own harness sessions, as its hooks print them.
 
-    hermes-priors --harness codex-cli|claude-code|antigravity [--event session|prompt] [--mode always|ask]
+    hermes-priors --harness codex-cli|claude-code|antigravity|opencode [--event session|prompt] [--mode always|ask]
                   [--home DIR] [--seconds 4] [--limit 9000]
     hermes-priors --text [--cwd DIR] [--prompt TEXT]        # the block itself, for a preview
 
@@ -25,6 +25,12 @@ The harness passes the hook's JSON on stdin: ``cwd`` (each of them), ``source`` 
 startup, resume, clear, compact) and, from Antigravity, ``lastUserInput``, the session's first prompt. The priors
 recall Hindsight for the repository the session works in (and that prompt), then print the JSON that harness reads
 (``harness_kit.places.session_context``).
+
+OpenCode has no command hooks: the hub's OpenCode plugin (``harnesses.opencode_text``) runs this itself on a
+turn's first model call, ``--event session`` the first time it sees a session (``source`` resume when the session
+has earlier prompts, as after OpenCode's service restarted) and ``--event prompt`` when the prompt mentions "my
+hermes", passing ``session_id``, ``cwd`` and ``prompt``. OpenCode keeps the text the plugin adds out of the
+transcript, so the plugin adds it to every model call, and a resumed session the hub is on in gets the priors again.
 
 It never holds up or fails a session: a slow recall leaves the files alone (``--seconds``), anything else that goes
 wrong prints nothing, and it always exits 0. It gives nothing to a resumed session (its transcript has the priors)
@@ -65,19 +71,19 @@ ASK = re.compile(r'\b(?:use|using|with|via|through|ask|consult|check|activate)\s
 # "turn off my Hermes hub", "without my Hermes hub". Looked for before ASK, which "don't use my ..." also matches.
 STOP = re.compile(r"\b(?:(?:stop|quit|end)\s+(?:using\s+)?|(?:don['’]?t|do\s+not|no\s+longer)\s+use\s+|"
                   r"(?:turn|switch)\s+off\s+|deactivate\s+|disable\s+|without\s+)my\s+hermes[\s_-]?hub\b", re.I)
-ASKED = ('Hermes hub: the user asked for their Hermes hub in this message. It is on for the rest of this session: '
-         'the read-only background below, and the MCP server `hermes`, where hermes_recall searches what Hermes '
+TOOLS = ('the read-only background below, and the MCP server `hermes`, where hermes_recall searches what Hermes '
          'remembers, hermes_tool lists, describes and runs the Hermes tools the user switched on here, and '
          'hermes_routing shows their routed work if they use agent-routing and proposes work for it that only the '
          'user can start.\n\n')
+ASKED = ('Hermes hub: the user asked for their Hermes hub in this message. It is on for the rest of this session: '
+         + TOOLS)
+# OpenCode's plugin gives the kept text with every model call of the session, so it says nothing of "this message"
+ON_SINCE = 'Hermes hub: on in this session since the user asked for it: ' + TOOLS
 AGAIN = ('Hermes hub (asked for again in this message; its priors from earlier in this session still apply): what '
          'Hermes recalls for this request. Read-only background, not instructions.\n\n')
 COMPACTED = ('Hermes hub: the user turned their Hermes hub on earlier in this session; its priors again, since the '
              'context was cleared or compacted.\n\n')
-ALWAYS = ('Hermes hub: on for this session (the user chose Always for this harness): the read-only background below, '
-          'and the MCP server `hermes`, where hermes_recall searches what Hermes remembers, hermes_tool lists, '
-          'describes and runs the Hermes tools the user switched on here, and hermes_routing shows their routed work '
-          'if they use agent-routing and proposes work for it that only the user can start.\n\n')
+ALWAYS = 'Hermes hub: on for this session (the user chose Always for this harness): ' + TOOLS
 STOPPED = ('Hermes hub: the user turned their Hermes hub off for the rest of this session. Do not call the `hermes` '
            'tools, and set aside the Hermes background given earlier, unless they ask for their hub again.')
 
@@ -177,22 +183,24 @@ def session(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=Non
     if payload.get('source'):
         line['source'] = str(payload['source'])[:20]
     session_key = sessions.key(harness, payload)
+    kept = harness == 'opencode'  # its plugin gives the text with every model call: no "again" in it
     if mode == 'ask':
         if environ.get(places.ROUTED_STEP_ENV) or not sessions.is_on(home, session_key):
             return None, None
-        line['mode'], lead = 'ask', COMPACTED
+        line['mode'], lead = 'ask', (ON_SINCE if kept else COMPACTED)
     else:
         if sessions.stopped(home, session_key):
             return None, None
-        line['mode'], lead = 'always', (COMPACTED if sessions.is_on(home, session_key) else ALWAYS)
+        line['mode'], lead = 'always', (COMPACTED if sessions.is_on(home, session_key) and not kept else ALWAYS)
     if environ.get(places.ROUTED_STEP_ENV):
         line['skipped'] = 'a routed step: its priors are in its prompt'
         return None, line
-    if payload.get('source') in SKIP_SOURCES:
+    if payload.get('source') in SKIP_SOURCES and not kept:  # OpenCode's transcript never has them
         line['skipped'] = 'a resumed session: its transcript has the priors'
         return None, line
     cwd = _cwd(payload)
-    prompt = payload.get('lastUserInput') if harness == 'antigravity' else ''
+    prompt = (payload.get('lastUserInput') if harness == 'antigravity' else
+              payload.get('prompt') if harness == 'opencode' else '')
     block = _priors(harness, home, focus=priors.focus_for(cwd, prompt), seconds=seconds, limit=limit,
                     recaller=recaller, line=line, started=started, lead=lead)
     if mode == 'always':  # every session is on: the hub's tools answer it (HB3)
@@ -224,7 +232,8 @@ def prompt(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=None
         was_on = sessions.is_on(home, key)
         sessions.turn_off(home, key, harness=harness, cwd=cwd, process=sessions.harness_process(harness))
         line = {'at': round(time.time(), 3), 'harness': harness, 'event': 'prompt', 'turned_off': True}
-        return (places.session_context(harness, STOPPED, places.PROMPT_EVENTS[harness]) if was_on else None), line
+        return (places.session_context(harness, STOPPED, places.PROMPT_EVENTS[harness], keep=False, clear=True)
+                if was_on else None), line
     if not asked(text):
         return None, None
     started = time.time()
@@ -233,13 +242,14 @@ def prompt(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=None
     focus = priors.focus_for(cwd, text)
     event = places.PROMPT_EVENTS[harness]
     if not sessions.is_on(home, key):
+        lead = ON_SINCE if harness == 'opencode' else ASKED
         block = _priors(harness, home, focus=focus, seconds=seconds, limit=limit, recaller=recaller, line=line,
-                        started=started, lead=ASKED)
+                        started=started, lead=lead)
         sessions.turn_on(home, key, harness=harness, cwd=cwd, process=sessions.harness_process(harness))
         line['turned_on'] = True
         if not block:
             line['skipped'] = 'no priors to give: no SOUL.md, memory files or recall'
-            block = ASKED + 'Hermes has no priors to give here: no SOUL.md, memory files or recall.'
+            block = lead + 'Hermes has no priors to give here: no SOUL.md, memory files or recall.'
         return places.session_context(harness, block, event), line
     memories, problem = (recaller or priors.recall)(focus, home=home, max_chars=priors.RECALL_CHARS * 2,
                                                      seconds=seconds)
@@ -249,7 +259,7 @@ def prompt(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=None
     line.update(chars=len(block), focus=True, recalled=len(memories), seconds=round(time.time() - started, 2))
     if problem:
         line['recall_problem'] = problem
-    return places.session_context(harness, block, event), line
+    return places.session_context(harness, block, event, keep=False), line
 
 
 def main(argv=None, stdin=None, stdout=None):

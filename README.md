@@ -1,6 +1,7 @@
 # hermes-hub
 
-Hermes in your own coding sessions. With the hub set up, a Codex CLI, Claude Code or Antigravity session gets your
+Hermes in your own coding sessions. With the hub set up, a Codex CLI, Claude Code, Antigravity or OpenCode session
+gets your
 **Hermes priors** as you choose for that harness: **Off**, **When I ask** (the default: say **"use my Hermes hub"** in
 a prompt) or **Always** (every new session). The priors are the working style
 from `SOUL.md`, your Hermes memory files (`USER.md`, `MEMORY.md`, as far as Hermes has them switched on) and a short
@@ -56,6 +57,7 @@ Setup installs two hooks per harness, with no mode in their commands; each run r
 | Codex CLI | `UserPromptSubmit` | `SessionStart` (`startup`, `clear`, `compact`) |
 | Claude Code | `UserPromptSubmit` | `SessionStart` (`startup`, `clear`, `compact`) |
 | Antigravity | `PreInvocation`, on the first model call of a turn | `SessionStart` |
+| OpenCode | The hub's plugin, on the first model call of a turn whose prompt says "my hermes" | The same plugin, the first time it sees a session |
 
 The prompt hook runs on every prompt, so a prompt without "my hermes" in it ends in the shell script before Python
 starts. The hooks read the choice from `~/.hermes/plugin-data/hermes-hub/use.json`, which the gateway copies from
@@ -70,10 +72,16 @@ the settings every few seconds (`hermes hub use` writes both). The sessions the 
 - **What it prints.** It prints the block in the form the harness reads:
   - Codex CLI and Claude Code: `additionalContext`
   - Antigravity: a system message
-- **When it gives nothing.** On resumed sessions, whose transcript already has the priors; under Off; and under
+  - OpenCode: text the hub's plugin adds to the session's system prompt. OpenCode keeps that text out of the
+    transcript, so the plugin adds it to every model call of the session, and a session resumed after OpenCode's
+    service restarted gets it again
+- **When it gives nothing.** On resumed sessions, whose transcript already has the priors (not in OpenCode); under Off; and under
   When I ask, on any prompt that does not ask for the hub.
 - **Routed steps.** It gives nothing to steps that agent-routing runs (`HERMES_ROUTED_STEP`), because those carry
   their own priors.
+- **OpenCode's subagents.** OpenCode gives a subagent a session of its own, and names that session in each tool
+  call. Under When I ask the hub is therefore not on in a subagent's session, and its `hermes` calls are refused;
+  under Always it is on there too.
 - **It never holds up a session.** Whatever goes wrong, the hook exits 0, at worst with nothing printed.
 - **Log.** Each run that gives something leaves one line in `~/.hermes/plugin-data/hermes-hub/priors.jsonl`: the
   time, the harness, the size and the recall count. The text is never logged, and prompts that do not ask for the
@@ -105,6 +113,7 @@ hermes hub undo codex                 # back to before
 | Codex CLI | Hook groups in `~/.codex/hooks.json` (`$CODEX_HOME`), and the MCP server `hermes` in a marked block of `config.toml` | Trust the hooks once in Codex: `/hooks`. Codex runs no new or changed hook before you trust it. A change of choice changes no hook, so it needs no new trust |
 | Claude Code | The plugin `hermes-hub` (hooks and the MCP server `hermes`), from a local marketplace in the hub's data folder. It is installed with `claude plugin marketplace add` and `claude plugin install … --scope user`. `~/.claude/settings.json` gets only Claude Code's own records | Nothing: it works from the next session. This includes the Claude app's Code tab |
 | Antigravity | The plugin `hermes-hub` (two hooks and the MCP server `hermes`), installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: it works from the next conversation, in the CLI and in the Antigravity app, which shares that folder |
+| OpenCode | One file, the plugin `~/.config/opencode/plugins/hermes-hub.js`, which OpenCode loads by itself. It adds the MCP server `hermes` through OpenCode's plugin API, so no OpenCode config file changes; undo deletes the file | `opencode service restart` once: OpenCode runs its sessions in a background service, which loads plugins when it starts (the restart ends the sessions running in it) |
 
 **The tools.** The Hermes gateway serves `hermes_recall`, `hermes_tool` and `hermes_routing` to the `hermes` MCP
 server, for the sessions you turned the hub on in. Turn serving off with the `serving` switch under Settings → Plugins →
@@ -128,7 +137,7 @@ hermes hub tools claude-code off mcp-obsidian
 
 The first lists what the gateway can serve and what each harness has. A name is a tool (`vision_analyze`), a whole
 toolset (`web`, `mcp-obsidian`) or `connections`, your connected accounts, read only. The same lists are under
-Settings → Plugins → hermes-hub (`tools_codex_cli`, `tools_claude_code`, `tools_antigravity`), and a change counts
+Settings → Plugins → hermes-hub (`tools_codex_cli`, `tools_claude_code`, `tools_antigravity`, `tools_opencode`), and a change counts
 from the next call. Never served, whatever the lists say: Hermes's shell, files and code tools, subagents, memory
 writes, skills, scheduled jobs, the browser and desktop control, and anything that sends. Hermes runs each call with
 its own hooks and rules, and grants no approval: a tool that asks for one is refused, since nobody is there to
