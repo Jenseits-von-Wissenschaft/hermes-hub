@@ -3,6 +3,15 @@
 Installed in the author's Hermes: **0.8.0** (Dec 5). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
 on When I ask. No Hermes tools are switched on.
 
+## 0.9.1 (2026-12-05): the servers start in the gateway process only
+
+- **Fixed: after a gateway restart, sessions could get "Hermes did not answer (Connection refused)".** Another
+  process that loads every plugin (it imports `gateway.run` too) passed the hub's "is this the gateway?" check
+  20 s after the restart. It wrote its own sockets into the harnesses' specs and exited, so every call went to a
+  dead socket. Now the hub starts its servers only once this process holds Hermes's live gateway runner and
+  Hermes's own `gateway.pid` names no other live process. It checks every half second for up to 5 minutes after
+  loading, once per process. Another process starts nothing and writes nothing.
+
 ## 0.9.0 (2026-12-05): steer routed steps from a session (needs agent-routing 1.27.0)
 
 - **`hermes_routing` `note`** (workflow_id, step_id, text): sent to routing's `session_note`, which gives it to the

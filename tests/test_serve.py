@@ -84,24 +84,62 @@ def test_the_peer_pid_is_the_callers(home):
     assert seen == [os.getpid()]
 
 
-def test_the_servers_start_in_the_gateway_only(home, monkeypatch):
+def _ctx(unloads):
     from types import SimpleNamespace
+    return SimpleNamespace(get_config=lambda key, default=None: default, on_unload=unloads.append)
+
+
+def _gateway_run(runner):
+    from types import SimpleNamespace
+    return {'gateway.run': SimpleNamespace(_gateway_runner_ref=lambda: runner['now'])}
+
+
+def test_the_servers_start_in_the_gateway_process_only(home):
+    import json
+    import os
     from hermes_hub_plugin.hub import runtime
     unloads = []
-    ctx = SimpleNamespace(get_config=lambda key, default=None: default, on_unload=unloads.append)
-    assert runtime.start(ctx, home, environ={}, modules={}) is None
-    assert runtime.start(ctx, home, environ={'HERMES_KANBAN_TASK': 't'}, modules={'gateway.run': 1}) is None
-    service = runtime.start(ctx, home, environ={}, modules={'gateway.run': 1})
+    ctx = _ctx(unloads)
+    gateway, elsewhere = _gateway_run({'now': object()}), _gateway_run({'now': None})
+    assert runtime.start(ctx, home, environ={}, modules={}, wait=False) is None
+    assert runtime.start(ctx, home, environ={'HERMES_KANBAN_TASK': 't'}, modules=gateway, wait=False) is None
+    assert runtime.start(ctx, home, environ={}, modules=elsewhere, wait=False) is None, 'gateway.run loaded, no runner'
+    (home / 'gateway.pid').write_text(json.dumps({'pid': os.getppid()}))
+    assert runtime.start(ctx, home, environ={}, modules=gateway, wait=False) is None, 'Hermes records another gateway'
+    (home / 'gateway.pid').write_text(json.dumps({'pid': os.getpid()}))
+    service = runtime.start(ctx, home, environ={}, modules=gateway, wait=False)
     try:
-        assert set(service.bridges) == set(harnesses.HARNESSES) and unloads[0] == service.stop
-        assert len(unloads) == 2  # and the Mirror of the choices
-        for stop in unloads:
-            stop()
-        service.start()
-        assert runtime.read_status(home)['harnesses'] == list(service.bridges)
+        assert set(service.bridges) == set(harnesses.HARNESSES)
+        assert runtime.start(ctx, home, environ={}, modules=gateway, wait=False) is service, 'once per process'
+        assert runtime.read_status(home) == {**runtime.read_status(home), 'pid': os.getpid(),
+                                             'harnesses': list(service.bridges)}
         assert proxy.read_spec(service.spec_path('codex-cli'))['tools'][0]['name'] == 'hermes_recall'
+        for unload in unloads:
+            unload()
+        assert service.bridges == {}, 'unloading the plugin stops them'
     finally:
         service.stop()
+
+
+def test_a_process_waits_until_it_holds_the_gateway_runner(home, monkeypatch):
+    import os
+    from hermes_hub_plugin.hub import runtime
+    monkeypatch.setattr(runtime, 'POLL_SECONDS', 0.01)
+    unloads, runner = [], {'now': None}
+    thread = runtime.start(_ctx(unloads), home, environ={}, modules=_gateway_run(runner))
+    try:
+        thread.join(0.1)
+        assert thread.is_alive() and runtime.read_status(home) == {}, 'no runner yet: no servers, no specs'
+        runner['now'] = object()
+        thread.join(5)
+        assert not thread.is_alive() and runtime.read_status(home)['pid'] == os.getpid()
+    finally:
+        for unload in unloads:
+            unload()
+    monkeypatch.setattr(runtime, 'WAIT_SECONDS', 0.05)
+    waiting = runtime.start(_ctx(unloads), home, environ={}, modules=_gateway_run({'now': None}))
+    waiting.join(2)
+    assert not waiting.is_alive(), 'a process that never holds the runner gives up'
 
 
 def test_always_mode_turns_each_new_session_on(home):

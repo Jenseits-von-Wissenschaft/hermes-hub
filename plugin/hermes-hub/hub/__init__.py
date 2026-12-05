@@ -7,5 +7,5 @@
 - ``cli``: the ``hermes hub`` command.
 - ``harness_kit``: the master copy of the harness code shared with agent-routing.
 """
-VERSION = '0.9.0'
+VERSION = '0.9.1'
 NAME = 'hermes-hub'
