@@ -55,7 +55,7 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 | **HB2. Priors in the user's own sessions** | `hermes-priors` and `hermes hub setup <harness>` with undo, for Codex CLI, Claude Code and Antigravity; no Hermes process involved | The user opens a session in each, and it knows them; undo restores the backups |
 | **HB3. The hub server** (started Dec 4, design below) | The gateway serves `hermes` to the user's sessions: recall on demand, the chosen Hermes tools per harness (round 10, 68), and with routing installed its status, updates, handoff and steering of routed steps. A settings page ("Hub") and `hermes hub`: harnesses, tool switches, priors preview, recent calls, off switch | A probe that hub calls never hold the gateway; a live check in one harness |
 | **Step 6. More harnesses** (started Dec 4) | OpenCode (a plugin: built and installed in 0.8.0); Qwen Code set aside for now (the user, Dec 5); Kimi Code set aside (the user, Dec 4) | One live session each |
-| **HB4. Write-back** | After a week of use: a shared bank, banks per repository, or none | The user's decision |
+| **HB4. Write-back** | After a week of use: a shared bank, banks per repository, or none. Its other part, a routed step's questions to the master, is routing's (1.28.0, built Dec 5) | The user's decision, about Dec 11 |
 
 ## Decisions carried over (rounds 8–10)
 
