@@ -6,10 +6,10 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-04)
 
-- **Step 6 started: OpenCode built (0.8.0), not installed.** One plugin file, which OpenCode loads by itself, gives
-  the priors and adds the `hermes` server; the server goes by the session id OpenCode sends with each call. Checked
-  live in a scratch project (below, "Step 6: OpenCode"). Setup on the user's real OpenCode, and the restart of its
-  background service, wait for the user. Kimi Code is set aside (the user, Dec 4); Qwen Code follows its sign-in.
+- **Step 6 started: OpenCode (0.8.0), installed and set up Dec 5.** One plugin file, which OpenCode loads by itself,
+  gives the priors and adds the `hermes` server; the server goes by the session id OpenCode sends with each call.
+  Checked live in a scratch project, then in the user's real OpenCode on When I ask (below, "Step 6: OpenCode").
+  Kimi Code is set aside (the user, Dec 4); Qwen Code follows its sign-in.
 - **0.7.1 installed** (the tool table on the Hub page, with a dropdown per harness and Refresh list); the user saw the
   page and its settings.
 - **Slice 4 built (0.7.0).** Off, When I ask or Always per harness, applied at once (the Hub page's segmented
@@ -452,8 +452,9 @@ Say "use my Hermes hub" in a session to bring Hermes in.
 - **One background service** (`opencode serve --service`) runs every session; `--standalone` gives a run its own
   server. The plugin and the MCP servers live in the service, so no process stands for one session.
 - **`opencode run` waits on an open stdin.** With nothing piped in, close it (`< /dev/null`).
-- A fresh server connects its MCP servers a moment after the first model call: in a new standalone run, the model's
-  first call may find the tool unknown. The long-running service has them connected.
+- MCP servers connect a moment after the first model call in a folder the server has not served yet (a new
+  standalone run, or the service's first session in a folder after it starts): that first call may find the tool
+  unknown, and the model's retry works.
 
 ### Design (0.8.0)
 
@@ -475,7 +476,15 @@ Say "use my Hermes hub" in a session to bring Hermes in.
 - Turn 2, the same session in a new OpenCode process: the plugin saw it as resumed and gave the priors again, then
   "Stop using my Hermes hub" turned it off (`stopped` in `sessions.json`).
 - Turn 3: `hermes_recall` in that session was refused with the off-session message (`off-session` in `calls.jsonl`).
-- Not yet: the user's real OpenCode, with the gateway serving `opencode`.
+
+### Installed and checked live (Dec 5, the user's real OpenCode)
+
+- Installed (backup `hermes-hub-20261205T051851Z`), gateway restarted (it serves `opencode` now),
+  `hermes hub setup opencode --mode ask` (wrote only the plugin file), `opencode service restart`.
+- A session through the real service, from a scratch folder (DeepSeek Flash): "use my Hermes hub" gave the priors
+  (6,723 characters; their Hindsight recall timed out at 4 s) and turned the session on; the model described the
+  user's style from them. `hermes_recall` returned 38 memories in 2.8 s, after one "unknown tool" while the folder's
+  MCP servers connected.
 
 ## On request (0.2.0, 2026-12-04)
 

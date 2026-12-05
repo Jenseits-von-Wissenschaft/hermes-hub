@@ -1,7 +1,7 @@
 # Changelog
 
-Installed in the author's Hermes: **0.7.1** (Dec 4). Codex CLI, Claude Code and Antigravity are set up with the 0.7.0
-hooks, each on When I ask. No Hermes tools are switched on.
+Installed in the author's Hermes: **0.8.0** (Dec 5). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
+on When I ask. No Hermes tools are switched on.
 
 ## 0.8.0 (2026-12-04): OpenCode (step 6)
 
@@ -28,6 +28,10 @@ hooks, each on When I ask. No Hermes tools are switched on.
   session, resumed by a new OpenCode process, "stop using my Hermes hub" turned it off, and the next `hermes_recall`
   was refused as off-session. `opencode run` needs its stdin closed (`< /dev/null`) when nothing is piped in, or it
   waits.
+- **Installed and set up (Dec 5, at the user's word):** backup `hermes-hub-20261205T051851Z`, gateway restarted,
+  `hermes hub setup opencode --mode ask` (one file written), `opencode service restart`. A live session through the
+  real service (DeepSeek Flash): "use my Hermes hub" gave the priors (6,723 characters; their recall timed out at 4 s)
+  and the model described the user's style from them; `hermes_recall` returned 38 memories in 2.8 s.
 
 ## 0.7.1 (2026-12-04): the tools you can switch on, as a table
 
