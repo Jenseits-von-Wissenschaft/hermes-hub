@@ -1,6 +1,6 @@
 # Changelog
 
-Installed in the author's Hermes: **0.8.0** (Dec 5). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
+Installed in the author's Hermes: **0.9.1** (Dec 5, with agent-routing 1.27.0). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
 on When I ask. No Hermes tools are switched on.
 
 ## 0.9.1 (2026-12-05): the servers start in the gateway process only

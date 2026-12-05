@@ -6,7 +6,10 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-05)
 
-- **HB3's last part built: steering (0.9.0 with routing 1.27.0), not installed.** A session's note reaches a routed
+- **HB3's last part installed Dec 5: steering (0.9.0 with routing 1.27.0), then 0.9.1.** 0.9.1 fixes a restart race:
+  another process that loads every plugin wrote dead sockets into the specs; the servers now start only where
+  Hermes's live gateway runner is. Checked live: a session's note and stop for an unknown workflow are refused by
+  routing. A session's note reaches a routed
   step at once, marked as its agent's; a stop or restart is a proposal the user confirms with `/routing steer <id>`
   (the user's choice on Dec 5; "Steering from sessions" below). Qwen Code is set aside for now (the user, Dec 5).
 - **Step 6 started: OpenCode (0.8.0), installed and set up Dec 5.** One plugin file, which OpenCode loads by itself,
