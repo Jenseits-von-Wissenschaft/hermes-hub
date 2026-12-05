@@ -72,9 +72,14 @@ hermes hub undo codex                 # back to before
 
 | Harness | What setup writes | Before it works |
 | --- | --- | --- |
-| Codex CLI | Hook groups in `~/.codex/hooks.json` (`$CODEX_HOME`) | Trust the hooks once in Codex: `/hooks`. Codex runs no new or changed hook before you trust it, so trust them again after a change of mode |
-| Claude Code | The plugin `hermes-hub`, from a local marketplace in the hub's data folder. It is installed with `claude plugin marketplace add` and `claude plugin install … --scope user`. `~/.claude/settings.json` gets only Claude Code's own records | Nothing: it works from the next session. This includes the Claude app's Code tab |
-| Antigravity | The plugin `hermes-hub`, installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: it works from the next conversation, in the CLI and in the Antigravity app, which shares that folder |
+| Codex CLI | Hook groups in `~/.codex/hooks.json` (`$CODEX_HOME`), and the MCP server `hermes` in a marked block of `config.toml` | Trust the hooks once in Codex: `/hooks`. Codex runs no new or changed hook before you trust it, so trust them again after a change of mode |
+| Claude Code | The plugin `hermes-hub` (hooks and the MCP server `hermes`), from a local marketplace in the hub's data folder. It is installed with `claude plugin marketplace add` and `claude plugin install … --scope user`. `~/.claude/settings.json` gets only Claude Code's own records | Nothing: it works from the next session. This includes the Claude app's Code tab |
+| Antigravity | The plugin `hermes-hub` (a hook and the MCP server `hermes`), installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: it works from the next conversation, in the CLI and in the Antigravity app, which shares that folder |
+
+**The tools.** The Hermes gateway serves `hermes_recall` to the `hermes` MCP server, for the sessions you turned the
+hub on in. Turn serving off with the `serving` switch under Settings → Plugins → hermes-hub, or with
+`hermes plugins config hermes-hub`. Each call leaves one line in `~/.hermes/plugin-data/hermes-hub/serve/<harness>/calls.jsonl`,
+and `hermes hub` shows the latest.
 
 **Backups.** Before its first change, setup copies every file that it, or the harness's own commands, may change to
 `~/.hermes/backups/hermes-hub-<harness>-<time>/`.

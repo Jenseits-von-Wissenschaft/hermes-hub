@@ -6,6 +6,9 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-04)
 
+- **HB3 started (0.3.0, installed Dec 4).** Slice 1 is built: the `hermes` MCP server in each harness, served by the
+  gateway, with `hermes_recall`, the session gate, the busy limit and the off switch. Results are under "HB3 slice 1"
+  below. Slices 2–4 follow.
 - **On request (0.2.0, installed and set up Dec 4).** At the user's word, sessions get nothing from Hermes until a
   prompt says "use my Hermes hub". All three harnesses run in ask mode; `--mode always` brings back 0.1.0's
   behaviour. A live ask in each harness knew the user (below). Codex runs the new hooks once the user trusts them.
@@ -170,6 +173,42 @@ request as the user decided on Dec 4.
 2. `hermes_tool` with per-harness switches, and the settings file.
 3. `hermes_routing`, while routing is installed.
 4. The desktop "Hub" page.
+
+## HB3 slice 1 results (2026-12-04)
+
+### From the audit
+
+- **No gateway start hook for plugins.** Routing rides `on_kanban_dispatch_tick`. The hub starts from `register()`
+  when `gateway.run` is loaded, which is Hermes's own test, and never in a Kanban worker (`HERMES_KANBAN_TASK`).
+  It stops in `ctx.on_unload`. Nothing runs on gateway shutdown; the threads are daemons, and the next start
+  removes the earlier gateway's socket folders.
+- **Settings.** `config_schema` renders on Settings → Plugins with no desktop code, and `ctx.get_config` reads it.
+  A custom page uses `desktop/plugin.js` with `registerSettingsPage`, as routing does.
+- **For slice 2.** Hermes tools run in a bare thread lose the gateway's approval context, and "gateway sessions then
+  auto-approve dangerous commands" (`tools/thread_context.py`). Before `hermes_tool` runs any Hermes tool, its
+  threads need `propagate_context_to_thread` or a context that refuses approvals, and the tools that can ask for
+  approval stay off the list.
+
+### Gate probe
+
+The probe timed the gateway's loop-tick socket, which its event loop serves itself, while a burst of 24 concurrent
+`hermes_recall` calls ran from one session that was on.
+
+| Run | Loop alone, median (max) | Loop during the burst, median (max) | Calls |
+| --- | --- | --- | --- |
+| 1, backlog 16 | 1.4 ms (11.8) | 0.7 ms (106.6) | 4 ok, 13 busy, 7 turned away at connect |
+| 2, backlog 128 | 1.1 ms (25.0) | 0.9 ms (51.1) | 4 ok, 20 busy |
+| 3, backlog 128 | 2.2 ms (9.9) | 0.8 ms (26.9) | 4 ok, 20 busy |
+
+The loop never waited on a hub call. The limit of 4 held, and the calls past it were refused at once. After run 1
+the backlog went up to 128 (kit 0.4.1), and harness-process lookups now run one at a time.
+
+### Live check (Claude Code, Haiku, the user's real setup)
+
+| Prompt | Result | Cost |
+| --- | --- | --- |
+| "use my Hermes hub", then call `hermes_recall` | The prompt hook turned the session on (8,123 characters, 6 memories). The call was answered in 2.4 s, and the model reported what it found | $0.006 |
+| Call `hermes_recall`, without asking for the hub | Refused ("not turned on in this session"). The model reported it and did not retry | $0.005 |
 
 ## On request (0.2.0, 2026-12-04)
 
