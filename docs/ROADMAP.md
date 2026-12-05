@@ -8,8 +8,8 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 - **Slice 4 built (0.7.0).** Off, When I ask or Always per harness, applied at once (the Hub page's segmented
   control, `hermes hub use`, or the dropdown in Agent settings); hooks with no mode; "stop using my Hermes hub" for one
-  session. Not installed yet: it needs the user's word, and each harness needs `hermes hub setup` once more (and Codex
-  one more trust in `/hooks`). See "Slice 4 design" below.
+  session. Installed Dec 4 at the user's word; all three harnesses set up again with the 0.7.0 hooks, each on When I
+  ask. Codex needs one more trust in `/hooks`. See "Slice 4 design" below.
 - **HB3 slice 3 (0.6.0 with routing 1.26.0).** `hermes_routing` shows routed work (status, updates) and proposes
   handoffs, all through routing's `routing_workflow`. A handoff starts only with the user's typed
   `/routing handoff <id>`, which runs as `/routing start` (the user's choice). Steering is not started (below).
@@ -413,6 +413,20 @@ Say "use my Hermes hub" in a session to bring Hermes in.
   the one setting they should. The render caught duplicate keys (a toolset named like its only tool, and connections
   twice), fixed before commit. Not yet seen in the app itself.
 - 79 tests (11 new in `tests/test_use.py`).
+
+### Installed and checked live (Dec 4, 23:00)
+
+- Installed (backup `hermes-hub-20261205T035543Z`), `hermes hub setup` run again for Codex CLI, Claude Code and
+  Antigravity on the user's real configs (the first backups kept): each now has the prompt hook and the
+  session-start hook with no mode, `hooks: 2`, When I ask. One gateway restart (pid 67095); the mirror found the
+  settings and `use.json` agreeing and wrote nothing.
+- **Off** (Claude Code, Haiku): `hermes hub use claude-code off`; five seconds later the gateway had kept the setting
+  in `use.json`. "use my Hermes hub" brought no priors (no line in `priors.jsonl`), and `hermes_recall` was refused
+  with the Off message (`off-harness`), $0.005. Set back to When I ask.
+- **When I ask** with the new hooks: the priors came (8,231 characters, 6 memories recalled, 3.8 s), and
+  `hermes_recall` answered in 2.3 s, $0.006.
+- The desktop app had not yet copied the Hub page (`desktop-plugins/hermes-hub`) right after the install; it does
+  so when it loads plugins again.
 
 ## On request (0.2.0, 2026-12-04)
 

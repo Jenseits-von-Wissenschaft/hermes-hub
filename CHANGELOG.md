@@ -1,7 +1,7 @@
 # Changelog
 
-Installed in the author's Hermes: **0.6.0** (Dec 4, with routing 1.26.0), set up in ask mode for Codex CLI, Claude Code and
-Antigravity. No Hermes tools are switched on.
+Installed in the author's Hermes: **0.7.0** (Dec 4, with routing 1.26.0). Codex CLI, Claude Code and Antigravity are set
+up again with the 0.7.0 hooks, each on When I ask. No Hermes tools are switched on.
 
 ## 0.7.0 (2026-12-04): Off, When I ask or Always per harness, and the Hub page (HB3, slice 4)
 
