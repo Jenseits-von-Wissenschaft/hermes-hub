@@ -6,6 +6,8 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-04)
 
+- **Slice 4 design settled (Dec 4).** One Off · When I ask · Always control per harness, which applies at once
+  without touching the harness; Off keeps the `hermes` server listed. See "Slice 4 design" below. Not built yet.
 - **HB3 slice 3 (0.6.0 with routing 1.26.0).** `hermes_routing` shows routed work (status, updates) and proposes
   handoffs, all through routing's `routing_workflow`. A handoff starts only with the user's typed
   `/routing handoff <id>`, which runs as `/routing start` (the user's choice). Steering is not started (below).
@@ -289,6 +291,99 @@ in 0.52 s (no workflow running, the five that ended last, each step with its rou
   worker; a proposal is shown once as `pre_llm_call` context, marked as a proposal the master must not plan or
   start, and listed by `/routing handoff`; `/routing handoff <id>` runs it as `/routing start`. Proposals expire
   after 7 days.
+
+## Slice 4 design: whether a harness uses the hub (settled 2026-12-04)
+
+The user asked (Dec 4) for "some intuitive way to set whether one harness uses the Hermes hub", with UI/UX in mind.
+This is the design for the Hub page and `hermes hub`; the user settled its two questions the same day.
+Nothing is built yet.
+
+### What is wrong today
+
+- **Three separate controls do one job.** Setup with `--mode ask|always` sets when sessions get Hermes. Undo takes
+  the hub out. The global `serving` switch stops the servers. None of them answers the plain question "does Claude
+  Code use my hub?" in one place.
+- **Changing your mind costs a setup.** The mode is written into the harness's hook commands, so going from ask
+  to always rewrites the harness's config. Codex then asks for its hooks to be trusted again in `/hooks`.
+- **Off means undo.** The only per-harness off is taking the hub out, with backups and restores. That is heavy for
+  "not this week".
+
+### The control: one choice per harness
+
+Each harness gets one row on the Hub page with a three-way segmented control: **Off · When I ask · Always**.
+
+| Choice | What a session gets | Words under the control |
+| --- | --- | --- |
+| Off | Nothing. The hooks print nothing, and `hermes` answers "The Hermes hub is off for Claude Code" | Sessions get nothing from Hermes |
+| When I ask (default) | Today's ask mode: nothing until a prompt says "use my Hermes hub", then priors and tools for the rest of that session | Say "use my Hermes hub" in a session to bring Hermes in |
+| Always | Priors at every new, cleared or compacted session, and the session counts as on from its start | Every new session starts with your priors and Hermes tools |
+
+Why this shape:
+
+- **One question, one control.** A segmented control shows all three choices and the current one at a glance,
+  with no menu to open. It reads like the site access choice for browser extensions ("when you click", "on all
+  sites"), which people already know.
+- **The middle is the default.** "When I ask" keeps the user's Dec 4 decision as the starting point. The two ends are
+  the deliberate moves.
+- **The words follow the choice.** One sentence under the control says what a session will get, so nobody has to
+  remember what "ask mode" meant.
+- **Takes effect at once, and is undone the same way.** No "Save" button, no restart, no harness config change, no
+  Codex re-trust (below). The row says "Applies to new prompts" for a moment after a change.
+
+### What makes it instant
+
+- **Hooks that read the choice when they run.** Setup installs both hooks once: the session-start hook (new,
+  cleared and compacted sessions) and the prompt hook (Antigravity's `PreInvocation`). Their commands carry no mode.
+  Each run reads the harness's choice and does nothing when it is Off, or when it is "When I ask" and the session is
+  not on. After this one setup per harness (and one Codex `/hooks` trust), changing the choice never touches the
+  harness again.
+- **Where the choice lives.** A plugin setting per harness, `use_codex_cli`, `use_claude_code` and
+  `use_antigravity` (off, ask or always), next to the tool switches. Settings → Plugins renders it, the Hub page
+  writes it with `plugins.manage`, and `hermes hub use` writes it with `set_config`. The hooks run without Hermes and
+  cannot read config.yaml, so the gateway copies the three choices into `plugin-data/hermes-hub/use.json` whenever
+  config.yaml changes (a check of its modification time every few seconds), and the CLI writes both at once. The
+  `hermes` server reads the setting itself, so tools follow a change at once; the priors follow within seconds.
+  With no `use.json` (gateway never ran 0.7.0), a hook falls back to the mode kept in `setup.json`.
+- **Cost of Off.** The prompt hook still starts once per prompt and exits after reading a small file, about the
+  cost of a `python3` start. Taking the hub out removes even that.
+
+### The row
+
+```
+Claude Code                                   [ Off | When I ask | Always ]
+Set up · used 12 min ago · Hermes tools: 2 on ›
+Say "use my Hermes hub" in a session to bring Hermes in.
+```
+
+- **Status line.** Set up or not, when a session last used the hub, and how many Hermes tools are on. Codex adds
+  "Hooks need your trust: run /hooks in Codex" until its hook has run once.
+- **Tools behind one link.** "Hermes tools: 2 on" opens the per-harness tool list from slice 2 (grouped by
+  toolset, never-served tools not shown). Recall is listed as always on. Off greys the count but keeps the switches,
+  so turning the harness back on brings back the same tools.
+- **Not set up.** The row shows "Set up" instead of the control. Setup ends with the control on "When I ask".
+- **Taking it out.** "Remove from Claude Code" sits in the row's menu, not next to the control. It is the existing
+  undo with backups and asks first, saying it restores the harness's files.
+
+### The page around the rows
+
+- **The master switch at the top.** "Serve Hermes to your coding sessions", the existing `serving`. Off pauses every
+  harness without changing their choices; each row then says "Paused: the hub is off".
+- **Below the rows.** The priors preview (what a session would get now) and recent calls (harness, tool, ok,
+  seconds, never arguments), as planned for slice 4.
+
+### In a session and in the terminal
+
+- **The same words everywhere.** `hermes hub use <harness> off|ask|always` sets it, and `hermes hub` lists each
+  harness as "Off", "When you ask" or "Always". `setup --mode` stays for scripts and writes the same setting.
+- **Out of one session.** "stop using my Hermes hub" in a prompt turns the hub off for the rest of that session,
+  under either "When I ask" or "Always", so "Always" never traps a session.
+
+### The user's answers (Dec 4)
+
+1. **Three choices.** "offer always, make a 3-way switch": the control is Off · When I ask · Always, not an on/off
+   switch.
+2. **Off keeps the server listed.** "yes" to keeping `hermes` in the harness when it is Off, so switching back is
+   instant and needs no harness config change.
 
 ## On request (0.2.0, 2026-12-04)
 
