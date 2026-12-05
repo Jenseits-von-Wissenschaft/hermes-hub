@@ -40,7 +40,8 @@ def test_codex_setup_creates_hooks_json_and_undo_removes_it(places):
     assert any('/hooks' in line for line in report['next']) and report['mode'] == 'always'
     assert harnesses.load_state(places.home)['codex-cli']['installed'] is True
     report = harnesses.undo(places, 'codex-cli')
-    assert not (places.codex / 'hooks.json').exists() and 'removed (setup created it)' in report['done'][-1]
+    assert not (places.codex / 'hooks.json').exists() and 'removed (setup created it)' in report['done'][-2]
+    assert not (places.codex / 'config.toml').exists()
     assert 'codex-cli' not in harnesses.load_state(places.home)
 
 
@@ -81,7 +82,7 @@ def test_codex_keeps_the_users_hooks_and_undo_restores_the_file_byte_for_byte(pl
     assert [g['hooks'][0]['command'] for g in starts][0] == 'echo mine' and len(starts) == 2
     report = harnesses.undo(places, 'codex-cli')
     assert (places.codex / 'hooks.json').read_text() == original
-    assert 'restored from the backup' in report['done'][-1]
+    assert 'restored from the backup' in report['done'][-2]
 
 
 def test_codex_undo_keeps_changes_made_since_setup(places):
@@ -91,7 +92,7 @@ def test_codex_undo_keeps_changes_made_since_setup(places):
     (places.codex / 'hooks.json').write_text(json.dumps(data))
     report = harnesses.undo(places, 'codex-cli')
     assert _hooks(places) == {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'echo later'}]}]}}
-    assert 'stays without' in report['done'][-1]
+    assert 'stays without' in report['done'][-2]
 
 
 def test_codex_setup_warns_when_hooks_are_switched_off(places):
@@ -192,3 +193,28 @@ def test_the_cli_shows_status_a_dry_run_and_setup(places, capsys):
     assert cli.run(SimpleNamespace(action='setup', harness='codex', dry_run=False, undo=True), places) == 0
     assert 'taken out' in capsys.readouterr().out
     assert cli.run(SimpleNamespace(action='undo', harness='codex'), places) == 1
+
+
+def test_each_harness_gets_the_hermes_mcp_server_and_undo_takes_it_out(places):
+    places.codex.mkdir(parents=True)
+    original = '# mine\nmodel = "gpt-6.1-sol"\n\n[mcp_servers.other]\ncommand = "x"\n'
+    (places.codex / 'config.toml').write_text(original)
+    harnesses.setup(places, 'codex')
+    harnesses.setup(places, 'codex')  # again: one block
+    text = (places.codex / 'config.toml').read_text()
+    import tomllib
+    server = tomllib.loads(text)['mcp_servers']['hermes']
+    assert text.count(harnesses.TOML_BEGIN) == 1 and text.startswith(original)
+    assert server['command'].endswith('/bin/hermes-tools') and server['args'] == [str(places.spec('codex-cli'))]
+    harnesses.undo(places, 'codex')
+    assert (places.codex / 'config.toml').read_text() == original
+    (places.codex / 'config.toml').write_text('[mcp_servers.hermes]\ncommand = "theirs"\n')
+    with pytest.raises(harnesses.SetupError, match='not the hub'):
+        harnesses.setup(places, 'codex')
+    assert not harnesses.codex_present(places)  # refused before any write
+    harnesses.setup(places, 'claude')
+    mcp = json.loads((harnesses.claude_marketplace(places) / 'plugins' / 'hermes-hub' / '.mcp.json').read_text())
+    assert mcp['mcpServers']['hermes'] == places.tools_server('claude-code')
+    harnesses.setup(places, 'agy')
+    mcp = json.loads((harnesses.agy_installed(places) / 'mcp_config.json').read_text())
+    assert mcp['mcpServers']['hermes']['args'] == [str(places.spec('antigravity'))]

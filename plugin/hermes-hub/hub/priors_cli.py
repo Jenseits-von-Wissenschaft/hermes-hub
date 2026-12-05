@@ -160,6 +160,9 @@ def session(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=Non
     prompt = payload.get('lastUserInput') if harness == 'antigravity' else ''
     block = _priors(harness, home, focus=priors.focus_for(cwd, prompt), seconds=seconds, limit=limit,
                     recaller=recaller, line=line, started=started, lead=lead)
+    if mode == 'always':  # every session is on: the hub's tools answer it (HB3)
+        sessions.turn_on(home, sessions.key(harness, payload), harness=harness, cwd=cwd,
+                         process=sessions.harness_process(harness))
     if not block:
         line['skipped'] = 'no priors to give: no SOUL.md, memory files or recall'
         return None, line

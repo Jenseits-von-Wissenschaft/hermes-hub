@@ -28,7 +28,7 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 | Stage | Outcome | Gate |
 | --- | --- | --- |
 | **HB2. Priors in the user's own sessions** | `hermes-priors` and `hermes hub setup <harness>` with undo, for Codex CLI, Claude Code and Antigravity; no Hermes process involved | The user opens a session in each, and it knows them; undo restores the backups |
-| **HB3. The hub server** | The gateway serves `hermes` to the user's sessions: recall on demand, the chosen Hermes tools per harness (round 10, 68), and with routing installed its status, updates, handoff and steering of routed steps. A settings page ("Hub") and `hermes hub`: harnesses, tool switches, priors preview, recent calls, off switch | A probe that hub calls never hold the gateway; a live check in one harness |
+| **HB3. The hub server** (started Dec 4, design below) | The gateway serves `hermes` to the user's sessions: recall on demand, the chosen Hermes tools per harness (round 10, 68), and with routing installed its status, updates, handoff and steering of routed steps. A settings page ("Hub") and `hermes hub`: harnesses, tool switches, priors preview, recent calls, off switch | A probe that hub calls never hold the gateway; a live check in one harness |
 | **Step 6. More harnesses** | Kimi Code (`[[hooks]]` and `mcp.json`) and OpenCode (a plugin and `mcp`), then Qwen Code after its sign-in | One live session each |
 | **HB4. Write-back** | After a week of use: a shared bank, banks per repository, or none | The user's decision |
 
@@ -107,6 +107,69 @@ config:
 | Antigravity | gemini-4-carbon, low | 11.9 s | 11,928 (0) | 121 | Style, a recalled memory |
 
 An Antigravity run with `HERMES_ROUTED_STEP` set got no priors. The hook logged "skipped: a routed step".
+
+## HB3 design (started 2026-12-04)
+
+HB3 serves Hermes to the user's own sessions through an MCP server named `hermes`, as decided in rounds 8–10, and on
+request as the user decided on Dec 4.
+
+### What a session sees
+
+- **One MCP server, `hermes`, in each harness.** Setup adds it next to the hooks. In Claude Code and Antigravity it
+  goes in the hub's plugin (`.mcp.json`, `mcp_config.json`). In Codex CLI it is added with `codex mcp add`, Codex's
+  own command, and undo uses `codex mcp remove`. Each is the kit's proxy (`harness_kit/proxy.py`), run by a launcher
+  like `hermes-priors` and pointed at a spec file at a stable path:
+  `~/.hermes/plugin-data/hermes-hub/serve/<harness>/hermes-tools.json`.
+- **Few tools, so on request costs little.**
+  - `hermes_recall` finds memories in Hindsight for a question.
+  - `hermes_tool` describes or runs any Hermes tool the user switched on for that harness. Schemas come on demand,
+    so a session lists two names, not thirty, and Claude Code asks for one approval, not one per tool.
+  - `hermes_routing`, while agent-routing is installed: status, updates and a handoff proposal, through routing's
+    own `routing_workflow` tool (decision 61).
+
+  Claude Code defers MCP tool schemas by default, and Antigravity loads MCP tools on demand. Codex is unknown; its
+  config has `enabled_tools`, `disabled_tools` and `omit_tools_from`.
+- **On request.** A call from a session the user has not turned on is refused, with a message telling the agent
+  to ask the user. When the user turns the hub on, the prompt hook's block names the tools.
+
+### How the server knows the session
+
+- **CLIs.** The prompt hook and the MCP server are both children of the same harness process. Probes on Dec 4 in
+  Claude Code, Codex CLI and Antigravity CLI showed that the nearest ancestor named `claude`, `codex` or `agy` is the
+  same for both. The hook records that process (pid and start time) when the user turns the hub on (`sessions.py`).
+  The server reads each caller's pid from the socket (`LOCAL_PEERPID` on macOS), walks up to the same ancestor, and
+  answers only calls from a process that is on. The proxy has no say in it.
+- **The Antigravity app.** It runs many conversations in one process. There, the conversation id that Antigravity
+  sends in each call's `_meta` names the session. The kit's proxy forwards `_meta` from 0.4.0.
+
+### The server
+
+- **One per harness**, each with its own token, in the gateway only, started and stopped with it. The kit's
+  `Bridge` serves it.
+- **Restarts.** A restart writes a new socket and token into the spec. A running proxy reads the spec again when a
+  call fails (kit 0.4.0), so sessions outlive gateway restarts.
+- **Never holds the gateway.** Calls run on worker threads, at most 4 at once; past that, a call is refused at once
+  with "busy". The gateway's event loop never waits on a hub call.
+- **Gate probe.** While hub calls run, slow ones included, a gateway health request and a chat turn answer as
+  quickly as they do without them.
+- **Off switch.** It stops the servers and leaves the spec files, so proxies answer "Hermes hub is off".
+
+### Settings and records
+
+- **Settings.** `plugin-data/hermes-hub/settings.json`: serving on or off, and the tools switched on per harness.
+  Recall starts on. Connected accounts and chat search start off (decision 54). Sending as the user, memory writes
+  and approvals are never offered.
+- **Recent calls.** `calls.jsonl` records the harness, tool, ok, seconds and size, never arguments or results.
+- **Where they show.** `hermes hub` shows all of it. A "Hub" page in the desktop app, alongside routing's, shows
+  the harnesses, tool switches, priors preview, recent calls and the off switch.
+
+### Slices
+
+1. The server in the gateway, with `hermes_recall`, the session gate and the busy limit; setup adds the MCP server;
+   `hermes hub` shows serving and calls; the gate probe.
+2. `hermes_tool` with per-harness switches, and the settings file.
+3. `hermes_routing`, while routing is installed.
+4. The desktop "Hub" page.
 
 ## On request (0.2.0, 2026-12-04)
 

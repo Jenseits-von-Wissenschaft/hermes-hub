@@ -1,8 +1,14 @@
 manifest_version: 2
 name: hermes-hub
-version: 0.2.0
-description: Hermes in your own coding sessions. Codex CLI, Claude Code and Antigravity start each session with your Hermes priors (working style, memory, a Hindsight recall), read only.
+version: 0.3.0
+description: Hermes in your own coding sessions, on request. Say "use my Hermes hub" in Codex CLI, Claude Code or Antigravity, and the session gets your Hermes priors (working style, memory, a Hindsight recall) and the hub's read-only tools.
 requires_hermes: ">=0.23.0"
-tags: [harness, codex, claude-code, antigravity, memory]
+tags: [harness, codex, claude-code, antigravity, memory, mcp]
 provides_tools: []
 provides_hooks: []
+config_schema:
+  serving:
+    type: bool
+    default: true
+    label: Serve your sessions
+    description: The hub's tools in your Codex CLI, Claude Code and Antigravity sessions, for the sessions you turned the hub on in ("use my Hermes hub"). Off, every call is refused at once; the priors hook is not affected.

@@ -3,4 +3,7 @@
 
 def register(ctx):
     from .hub.cli import register_cli
-    return register_cli(ctx)
+    from .hub import runtime
+    result = register_cli(ctx)
+    runtime.start(ctx)  # the gateway only: the hub's servers for the user's sessions (HB3)
+    return result

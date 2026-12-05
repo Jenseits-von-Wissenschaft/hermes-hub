@@ -29,6 +29,7 @@ the hub.
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -47,6 +48,11 @@ MODES = ('ask', 'always')
 DEFAULT_MODE = 'ask'
 CODEX_CONTEXT_TOKENS = 4000  # Codex's default additionalContextLimit is 2,500 tokens; the priors are about 2,000
 CLAUDE_ID = f'{NAME}@{NAME}'  # plugin@marketplace
+SERVER = 'hermes'  # the MCP server's name in each harness (HB3)
+TOOLS_SECONDS = 900
+TOML_BEGIN = f'# {NAME} begin: the hub\'s `hermes` MCP server (hermes hub undo codex removes this block)'
+TOML_END = f'# {NAME} end'
+TOML_BLOCK = re.compile(r'\n?' + re.escape(TOML_BEGIN) + r'.*?' + re.escape(TOML_END) + r'\n?', re.S)
 HARNESSES = ('codex-cli', 'claude-code', 'antigravity')
 LABELS = {'codex-cli': 'Codex CLI', 'claude-code': 'Claude Code', 'antigravity': 'Antigravity'}
 ALIASES = {'codex': 'codex-cli', 'claude': 'claude-code', 'agy': 'antigravity'}
@@ -95,6 +101,14 @@ class Places:
             return found
         fallback = self.user / '.local' / 'bin' / name  # the installers' place; a GUI's PATH may lack it
         return str(fallback) if fallback.is_file() and os.access(fallback, os.X_OK) else None
+
+    def spec(self, harness):
+        """The spec file the harness's ``hermes`` MCP server reads, written by the hub's server in the gateway."""
+        return self.data / 'serve' / harness / 'hermes-tools.json'
+
+    def tools_server(self, harness):
+        """The ``hermes`` MCP server entry: the hub's launcher of the kit's proxy, with the harness's spec."""
+        return {'command': str(self.plugin_dir / 'bin' / 'hermes-tools'), 'args': [str(self.spec(harness))]}
 
     def hook_command(self, harness, mode='always', event='session'):
         """The hook's command line. Antigravity's runs through ``sh -c`` and must print JSON whatever happens, so
@@ -222,6 +236,26 @@ def _settle(path, entry, folder, clean):
     return f"{path}: holds other entries now, so it stays without the hub's entries"
 
 
+def _settle_toml(path, entry, folder, clean=None):
+    """``_settle`` for a TOML file: the hub's marked block taken out, then back to the backup where that matches."""
+    path, folder = Path(path), Path(folder)
+    saved = folder / 'files' / entry['backup'] if entry.get('backup') else None
+    if not path.exists():
+        return f'{path}: absent' + (' (its backup stays)' if saved else ', as before')
+    text = path.read_text()
+    cleaned = _codex_toml_clean(text)
+    if saved is not None and saved.is_file() and cleaned.strip() == saved.read_text().strip():
+        shutil.copy2(saved, path)
+        return f'{path}: restored from the backup'
+    if not entry['existed'] and not cleaned.strip():
+        path.unlink()
+        return f'{path}: removed (setup created it)'
+    if cleaned != text:
+        path.write_text(cleaned)
+        return f"{path}: changed since setup, so your changes stay and only the hub's block was removed"
+    return f"{path}: holds no hub block"
+
+
 def _run(places, command, timeout=120):
     environ = dict(places.environ)
     environ.setdefault('AGY_CLI_DISABLE_AUTO_UPDATE', 'true')
@@ -292,7 +326,36 @@ def _codex_hooks_off(places):
 
 
 def codex_files(places):
-    return [places.codex / 'hooks.json']
+    return [places.codex / 'hooks.json', places.codex / 'config.toml']
+
+
+def codex_toml_block(places):
+    server = places.tools_server('codex-cli')
+    return '\n'.join([TOML_BEGIN, f'[mcp_servers.{SERVER}]', f"command = {json.dumps(server['command'])}",
+                      f"args = [{', '.join(json.dumps(a) for a in server['args'])}]",
+                      f'tool_timeout_sec = {TOOLS_SECONDS}', TOML_END])
+
+
+def _codex_toml_clean(text):
+    return TOML_BLOCK.sub('\n', text).rstrip('\n') + '\n' if TOML_BLOCK.search(text) else text
+
+
+def _codex_toml_text(places):
+    """config.toml without the hub's block; refused when it names another MCP server ``hermes``."""
+    path = places.codex / 'config.toml'
+    text = _codex_toml_clean(path.read_text()) if path.exists() else ''
+    if re.search(rf'^\s*\[mcp_servers\.{SERVER}\]', text, re.M):
+        raise SetupError(f'{path} already has an MCP server named "{SERVER}" that is not the hub\'s: rename or remove '
+                         'it first')
+    return text
+
+
+def codex_add_server(places):
+    path = places.codex / 'config.toml'
+    text = _codex_toml_text(places)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text((text.rstrip('\n') + '\n\n' if text.strip() else '') + codex_toml_block(places) + '\n')
+    return f'{path}: the MCP server "{SERVER}" (the hub\'s tools, for the sessions you turned the hub on in)'
 
 
 def codex_setup(places, mode='always'):
@@ -300,6 +363,7 @@ def codex_setup(places, mode='always'):
     data = _read_json(path, {})
     if not isinstance(data, dict) or not isinstance(data.get('hooks', {}), dict):
         raise SetupError(f'{path} has no "hooks" object where Codex expects one; fix it first')
+    _codex_toml_text(places)  # refused before anything is written
     hooks = data.setdefault('hooks', {})
     for event in CODEX_EVENTS:
         if not isinstance(hooks.get(event, []), list):
@@ -308,11 +372,13 @@ def codex_setup(places, mode='always'):
     for event, group in codex_groups(places, mode).items():
         hooks.setdefault(event, []).append(group)
     _write_json(path, data)
+    served = codex_add_server(places)
     if mode == 'ask':
         done = [f'{path}: a UserPromptSubmit hook that gives the Hermes priors once you ask for your hub in a prompt '
                 '("use my Hermes hub"), and a SessionStart hook (compact) that gives them again to those sessions']
     else:
         done = [f'{path}: a SessionStart hook that runs hermes-priors on new, cleared and compacted sessions']
+    done.append(served)
     after = ['Open Codex once and trust the hooks: /hooks, then trust each "hermes-priors" hook. Codex runs no new '
              'or changed hook before you trust it, and asks again whenever a hook changes.']
     if _codex_hooks_off(places):
@@ -358,6 +424,7 @@ def claude_write_plugin(places, mode='always'):
     _write_json(plugin / '.claude-plugin' / 'plugin.json', {
         'name': NAME, 'version': VERSION, 'description': DESCRIPTION, 'author': {'name': 'Hermes hub'}})
     _write_json(plugin / 'hooks' / 'hooks.json', {'description': DESCRIPTION, 'hooks': claude_hooks(places, mode)})
+    _write_json(plugin / '.mcp.json', {'mcpServers': {SERVER: places.tools_server('claude-code')}})
     return plugin
 
 
@@ -398,7 +465,7 @@ def claude_setup(places, mode='always'):
     plugin = claude_write_plugin(places, mode)
     _must(places, [binary, 'plugin', 'validate', str(plugin)], 'checking the plugin')
     done = [f'{claude_marketplace(places)}: a local marketplace with the plugin {NAME} (its hooks give the Hermes '
-            f'priors {WHEN[mode]})']
+            f'priors {WHEN[mode]}; its MCP server "{SERVER}" the hub\'s tools)']
     if not _claude_known(places):
         _must(places, [binary, 'plugin', 'marketplace', 'add', str(claude_marketplace(places)), '--scope', 'user'],
               'adding the marketplace')
@@ -451,6 +518,7 @@ def agy_write_plugin(places, mode='always'):
     folder = agy_source(places)
     _write_json(folder / 'plugin.json', {'name': NAME, 'version': VERSION, 'description': DESCRIPTION})
     _write_json(folder / 'hooks.json', agy_hooks(places, mode))
+    _write_json(folder / 'mcp_config.json', {'mcpServers': {SERVER: places.tools_server('antigravity')}})
     return folder
 
 
@@ -521,7 +589,8 @@ def plan(places, harness, mode=None):
              if not record else f"Keep the first backup ({record['backup']})",
              f'Mode: {mode}, the priors {WHEN[mode]}']
     if harness == 'codex-cli':
-        lines.append(f"Put in {places.codex / 'hooks.json'}: {json.dumps(codex_groups(places, mode))}")
+        lines += [f"Put in {places.codex / 'hooks.json'}: {json.dumps(codex_groups(places, mode))}",
+                  f"Add to {places.codex / 'config.toml'}:\n{codex_toml_block(places)}"]
     elif harness == 'claude-code':
         lines += [f'Write the local marketplace {claude_marketplace(places)} (plugin {NAME}, hooks: '
                   f'{json.dumps(claude_hooks(places, mode))})',
@@ -573,7 +642,8 @@ def undo(places, harness):
         raise SetupError(f'{LABELS[harness]} was not set up by the hub here (nothing in {state_path(places.home)})')
     said = UNDO[harness](places, record)
     for path, entry in record['files'].items():
-        said.append(_settle(path, entry, record['backup'], CLEAN[harness]))
+        settle = _settle_toml if path.endswith('.toml') else _settle
+        said.append(settle(path, entry, record['backup'], CLEAN[harness]))
     if PRESENT[harness](places):
         said.append(f"The hub's entry is still there: check {', '.join(map(str, FILES[harness](places)))}")
     else:

@@ -1,0 +1,11 @@
+#!/bin/sh
+# hermes-tools: the `hermes` MCP server a harness starts for the hub (harness_kit/proxy.py, standard library only).
+# It forwards calls to the hub's server in the Hermes gateway, as the spec file named by its argument says.
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 1
+hermes_home=${HERMES_HOME:-$HOME/.hermes}
+for python in "$hermes_home/hermes-agent/venv/bin/python" "$(command -v python3 2>/dev/null)" /usr/bin/python3; do
+    if [ -n "$python" ] && [ -x "$python" ]; then
+        exec "$python" -I "$here/hub/harness_kit/proxy.py" "$@"
+    fi
+done
+exit 1

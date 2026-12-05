@@ -16,7 +16,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import VERSION, harnesses, priors_cli
+from . import VERSION, harnesses, priors_cli, runtime, serve, sessions
 from .harness_kit import context, priors
 
 
@@ -47,13 +47,44 @@ def hook_check(places):
         return f'failed: {type(exc).__name__}: {exc}'
 
 
+def serving_text(places):
+    """Whether the gateway serves the hub's tools now, and how many sessions are on."""
+    found = runtime.read_status(places.home)
+    on = len(sessions.load(places.home))
+    if found and runtime._alive(found.get('pid')):
+        return (f"Tools for your sessions (hermes_recall): served by the gateway (pid {found['pid']}, since "
+                f"{_ago(found.get('at'))}); {on} session{'s' * (on != 1)} turned on. Off switch: Settings → Plugins → "
+                'hermes-hub, or hermes plugins config hermes-hub')
+    return ('Tools for your sessions: not served now. The gateway serves them once it has loaded hub 0.3.0: restart '
+            'it when Hermes is idle (hermes gateway restart).')
+
+
+def calls_text(places, harness):
+    try:
+        lines = (serve.serve_dir(places.home, harness) / serve.CALLS).read_text().splitlines()[-200:]
+    except OSError:
+        return None
+    calls = []
+    for line in lines:
+        try:
+            calls.append(json.loads(line))
+        except ValueError:
+            continue
+    if not calls:
+        return None
+    last = calls[-1]
+    what = (f"refused ({last['refused']})" if last.get('refused') else
+            f"{'ok' if last.get('ok') else 'failed'} in {last.get('seconds', 0)} s")
+    return f"  last tool call {_ago(last.get('at'))}: {last.get('tool')} {what}; {len(calls)} recent"
+
+
 def status_text(places):
     found = priors.summary(places.home)
     lines = [f'Hermes hub {VERSION}: your Hermes priors in your own coding sessions.', '',
              f"Priors here: working style {found['style_chars']:,} characters (SOUL.md), memory files "
              f"{found['memory_chars']:,} ({', '.join(found['memory_files']) or 'none'}), Hindsight recall "
              + ('on' if found['recall'] else 'off (not the memory provider, or not local)'),
-             f'Hook: {hook_check(places)}', '']
+             f'Hook: {hook_check(places)}', serving_text(places), '']
     runs = priors_cli.recent(places.home, 300)
     for item in harnesses.status(places):
         if item['set_up']:
@@ -77,6 +108,9 @@ def status_text(places):
             kind = ('last asked' + (' (turned on)' if last.get('turned_on') else ' (again)')
                     if last.get('event') == 'prompt' else 'last session start')
             lines.append(f"  {kind} {_ago(last.get('at'))}: {what}")
+        called = calls_text(places, item['harness'])
+        if called:
+            lines.append(called)
     lines += ['', 'Set one up: hermes hub setup <harness> [--mode ask|always] (--dry-run shows the plan first); take '
                   'it out again: hermes hub undo <harness>. Preview: hermes hub priors.']
     return '\n'.join(lines)
