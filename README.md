@@ -1,59 +1,149 @@
 # hermes-hub
 
-Hermes in your own coding sessions. With the hub set up, a Codex CLI, Claude Code, Antigravity or OpenCode session
-gets your
-**Hermes priors** as you choose for that harness: **Off**, **When I ask** (the default: say **"use my Hermes hub"** in
-a prompt) or **Always** (every new session). The priors are the working style
-from `SOUL.md`, your Hermes memory files (`USER.md`, `MEMORY.md`, as far as Hermes has them switched on) and a short
-Hindsight recall for the repository you work in and your prompt. They are read only.
+Hermes in your own coding sessions. Codex CLI, Claude Code, Antigravity and OpenCode get your Hermes working style,
+memory and tools when you ask for them, and can see and steer the work your Hermes runs. An ordinary Hermes plugin on
+documented surfaces, with a reversible setup per harness.
 
-Once you have turned the hub on in a session, the session also has the hub's MCP server, `hermes`, with three tools:
+Version 0.9.1 · Hermes 0.23.0 or later · macOS or Linux
 
-- `hermes_recall`: a search of your Hermes memory for any question.
-- `hermes_tool`: lists, describes and runs the Hermes tools you switched on for that harness, such as image
-  generation, vision, speech, video, the MCP servers you added to Hermes, or your connected accounts, read only.
-  None are on at first.
-- `hermes_routing`: with [agent-routing](https://github.com/Jenseits-von-Wissenschaft/hermes-routing) installed,
-  your routed work: the running workflows with each step's model, state and summary, and what changed since the
-  session last looked. A session can also propose work for routing (a handoff). Only you start it, by typing
-  `/routing handoff <id>` in a Hermes chat, which runs it as `/routing start` would.
-  With agent-routing 1.27.0, a session can also steer a routed step. A note reaches the step's agent at once,
-  marked as written by the session's agent, not by you. A stop or a restart with a note is only a proposal: it
-  happens when you type `/routing steer <id>` in a Hermes chat, and expires after 24 hours.
+## 1. What it achieves
 
-The Hermes gateway serves all three, and refuses calls from sessions you have not turned on.
+### The problems
 
-**The Hub page** in the desktop app (Settings → Hermes hub) shows each harness with one choice, **Off · When I ask ·
-Always**, which applies at once, the master switch, a table of every Hermes tool the hub can serve with a dropdown per
-harness (Refresh list asks the gateway again), what a session gets, and the recent calls. It reads the hub through `/hub json` in a chat, so it needs one open; `/hub` alone says the same
-in a few lines. Setting a harness up and taking the hub out stay in the terminal (`hermes hub setup` / `undo`), since
-both change the harness's own files.
+- **Every coding session starts as a stranger.** Hermes knows how you like to work, what you decided last week and
+  what each repository is about. A Claude Code or Codex session knows none of it, so you explain it again, or it
+  guesses.
+- **Your Hermes tools stop at Hermes.** Image generation, vision, speech, the MCP servers you added to Hermes and
+  your connected accounts are set up once, in Hermes. A coding session can't reach any of them without its own setup,
+  keys and config.
+- **Hermes's work is out of sight.** With [agent-routing](https://github.com/Jenseits-von-Wissenschaft/hermes-routing),
+  Hermes runs multi-agent work in the background. From a coding session you can't see it, pass work to it, or correct
+  a step that is going the wrong way.
+- **Setting this up by hand is fragile.** Every harness has its own hooks, plugin format and MCP config. Wiring each
+  one yourself means editing its files, and taking it out again means remembering what you changed.
 
-## How it works
+### How the hub solves them
 
-Each harness runs a hook: `bin/hermes-priors`, a standard-library script. Hermes does not need to be running.
+- **Your priors, when you ask.** Say **"use my Hermes hub"** in a session and it gets your working style
+  (`SOUL.md`), your Hermes memory (`USER.md`, `MEMORY.md`) and a short recall of what Hermes remembers about this
+  repository and your prompt. Read only, about 2,000 tokens, secret-looking text masked. Choose per harness: Off,
+  When I ask (the default) or Always.
+- **Hermes tools per harness.** The session gets the hub's `hermes` MCP server: a search of your Hermes memory,
+  and the Hermes tools you switch on for that harness, run by Hermes with its own rules. None are on at first; shell,
+  files, code, memory writes and anything that sends are never served.
+- **Your routed work, from the session.** The session sees each routed workflow, its steps, their models and states,
+  and what changed since it last looked. It can propose work for routing, send a note to a routed step, or propose
+  stopping or restarting one. Only you start or stop anything, by typing a command in Hermes.
+- **One command per harness, and one to undo it.** `hermes hub setup <harness>` backs up and writes what that harness
+  needs; `hermes hub undo <harness>` restores it, keeping any change you made since.
 
-### Off, When I ask, Always
+## 2. How to use it
 
-Each harness has one choice, and it applies at once, with no setup and no restart:
+### 2.1 Install
 
-| Choice | What a session gets |
-| --- | --- |
-| **Off** (`off`) | Nothing. The `hermes` server stays listed in the harness and answers that the hub is off there, so switching back is instant |
-| **When I ask** (`ask`, the default) | Nothing, until a prompt asks for the hub: "use my Hermes hub" (also with, via, through, ask, consult, check or activate **my** Hermes hub). The priors, recalled for that prompt, then come with it, and the hub stays on for the rest of that session. Asked again later in the session, it adds a recall for the new prompt. After the context is cleared or compacted, that session gets the priors again |
-| **Always** (`always`) | Every new, cleared and compacted session starts with the priors and counts as on |
+You need Hermes 0.23.0 or later. The priors work without the gateway; the `hermes` tools need it running (best as a
+background service, `hermes gateway install`). For recall, Hermes's Hindsight memory server; for `hermes_routing`,
+agent-routing 1.27.0 or later.
+
+```bash
+git clone https://github.com/Jenseits-von-Wissenschaft/hermes-hub.git
+cd hermes-hub
+python3 scripts/install.py            # the plan
+python3 scripts/install.py --apply    # backs up, copies to ~/.hermes/plugins/hermes-hub, enables it
+hermes gateway restart                # the gateway starts the hub's servers
+hermes hub                            # status, the priors' size, each harness
+```
+
+Then set up each harness you use:
+
+```bash
+hermes hub setup claude-code --dry-run   # what it would change
+hermes hub setup claude-code             # backs up, then writes the hooks and the hermes server (When I ask)
+hermes hub setup codex --mode always     # starts with Always instead
+```
+
+| Harness | What setup writes | Before it works |
+| --- | --- | --- |
+| Claude Code | The plugin `hermes-hub` (hooks and the `hermes` server) from a local marketplace, with `claude plugin install … --scope user` | Nothing: from the next session, also in the Claude app's Code tab |
+| Codex CLI | Hook groups in `~/.codex/hooks.json` and a marked `hermes` block in `config.toml` | Trust the hooks once in Codex: `/hooks` |
+| Antigravity | The plugin `hermes-hub`, with `agy plugin install` | Nothing: from the next conversation, CLI and app |
+| OpenCode | One file, `~/.config/opencode/plugins/hermes-hub.js`; no config file changes | `opencode service restart` once |
+
+To take it out: `hermes hub undo <harness>` for each harness, then remove the plugin.
+
+### 2.2 Everyday use
+
+**Bring Hermes into a session.** Under When I ask, write it in a prompt:
+
+```
+use my Hermes hub: what did we decide about the cache layer in this repo?
+```
+
+The priors come with that prompt and the hub stays on for the session. "with", "via", "ask", "consult", "check"
+also work, as long as it says **my** Hermes hub. **"stop using my Hermes hub"** turns it off for the rest of the
+session.
+
+**Choose per harness.** Off, When I ask or Always, applied at once, with no setup and no restart:
 
 ```bash
 hermes hub use                        # each harness's choice
 hermes hub use claude-code always     # or off, or ask
 ```
 
-The same choice is on the Hub page, and as a dropdown under Settings → Hermes hub → Agent settings ("Claude Code
-uses the hub"). Under When I ask and Always,
-**"stop using my Hermes hub"** (or "don't use", "turn off", "without my Hermes hub") turns the hub off for the rest of
-that session, until you ask for it again.
+**Give a harness Hermes tools.**
 
-Setup installs two hooks per harness, with no mode in their commands; each run reads the choice:
+```bash
+hermes hub tools                                  # what the gateway can serve, and what each harness has
+hermes hub tools claude-code on vision mcp-obsidian
+hermes hub tools claude-code off mcp-obsidian
+```
+
+A name is a tool (`vision_analyze`), a toolset (`web`, `mcp-obsidian`) or `connections` (your connected accounts,
+read only). A change counts from the next call.
+
+**Work with routing from the session.** Once the hub is on, ask the session in your own words:
+
+| You ask the session | What happens |
+| --- | --- |
+| "What is Hermes working on?" / "What changed?" | It reads your routed workflows, or the changes since it last looked |
+| "Hand this research to Hermes" | It proposes a workflow; Hermes tells you on your next turn there. `/routing handoff <id>` in Hermes starts it |
+| "Tell the audit step to skip the 2023 data" | The note reaches that step's agent at once, marked as from the session's agent, not from you |
+| "Stop the audit step" / "Restart it with …" | A proposal; `/routing steer <id>` in Hermes does it. It expires after 24 hours |
+
+**See it all.** The desktop app's **Hub page** (Settings → Hermes hub) shows each harness with its Off · When I ask ·
+Always choice, the master switch, a table of every Hermes tool with a dropdown per harness, what a session gets and
+the recent calls. It reads the hub through a chat, so it needs one open. In a chat, `/hub` says the same in a few
+lines. `hermes hub priors` prints the block a session in the current folder would get.
+
+**Commands**
+
+```
+hermes hub                                 status: serving, each harness, its choice, the latest calls
+hermes hub priors                          the block a session here would get
+hermes hub setup <harness> [--dry-run] [--mode ask|always]
+hermes hub undo <harness>
+hermes hub use [<harness> off|ask|always]
+hermes hub tools [<harness> on|off <names>]
+/hub                                       in a Hermes chat: the same status (/hub json for the Hub page)
+```
+
+Harness names: `codex-cli` (or `codex`), `claude-code` (or `claude`), `antigravity` (or `agy`), `opencode`.
+
+## 3. Technical specifications
+
+### Parts
+
+| Part | What it is |
+| --- | --- |
+| `bin/hermes-priors` | The hook each harness runs. Standard-library Python behind a shell guard: a prompt without "my hermes" ends in the shell. No Hermes process needed |
+| `bin/hermes-tools` | The `hermes` MCP server each harness starts: a stdio proxy (`harness_kit/proxy.py`) to the hub's server for that harness |
+| Servers in the gateway | One per harness, on a Unix socket in a private `/tmp/hub-*` folder, each with its own token; the spec (`hermes-tools.json`) names both, and running proxies reread it after a restart |
+| CLI `hermes hub` | Status, priors, setup, undo, use, tools |
+| Command `/hub` | Status for a chat and, as `/hub json`, for the desktop Hub page |
+| Desktop plugin | The Hub page |
+| `harness_kit` | The harness code shared with agent-routing; the master copy is here, routing pins a copy |
+
+### Hooks per harness
 
 | Harness | Prompt hook | Session-start hook |
 | --- | --- | --- |
@@ -62,112 +152,90 @@ Setup installs two hooks per harness, with no mode in their commands; each run r
 | Antigravity | `PreInvocation`, on the first model call of a turn | `SessionStart` |
 | OpenCode | The hub's plugin, on the first model call of a turn whose prompt says "my hermes" | The same plugin, the first time it sees a session |
 
-The prompt hook runs on every prompt, so a prompt without "my hermes" in it ends in the shell script before Python
-starts. The hooks read the choice from `~/.hermes/plugin-data/hermes-hub/use.json`, which the gateway copies from
-the settings every few seconds (`hermes hub use` writes both). The sessions the hub is on in are listed in
-`sessions.json` beside it. A harness set up by hub 0.6.0 or earlier has one hook with its mode in the command: run
-`hermes hub setup <harness>` once more for every choice to apply (`hermes hub` says so).
+The hooks have no mode in their commands; each run reads the harness's choice from `use.json`, which the gateway
+copies from the plugin settings every 3 seconds. Under Always, new, cleared and compacted sessions start with the
+priors. Resumed sessions get nothing (their transcript has the priors already), except in OpenCode, which keeps the
+block out of the transcript and adds it to every model call. Steps that agent-routing runs (`HERMES_ROUTED_STEP`)
+get nothing, since they carry their own priors.
 
-### Details
+### The priors
 
-- **What the hook reads.** It reads your Hermes home and asks your local Hindsight server for memories about this
-  repository. Recall runs no model, and is left out after 4 seconds.
-- **What it prints.** It prints the block in the form the harness reads:
-  - Codex CLI and Claude Code: `additionalContext`
-  - Antigravity: a system message
-  - OpenCode: text the hub's plugin adds to the session's system prompt. OpenCode keeps that text out of the
-    transcript, so the plugin adds it to every model call of the session, and a session resumed after OpenCode's
-    service restarted gets it again
-- **When it gives nothing.** On resumed sessions, whose transcript already has the priors (not in OpenCode); under Off; and under
-  When I ask, on any prompt that does not ask for the hub.
-- **Routed steps.** It gives nothing to steps that agent-routing runs (`HERMES_ROUTED_STEP`), because those carry
-  their own priors.
-- **OpenCode's subagents.** OpenCode gives a subagent a session of its own, and names that session in each tool
-  call. Under When I ask the hub is therefore not on in a subagent's session, and its `hermes` calls are refused;
-  under Always it is on there too.
-- **It never holds up a session.** Whatever goes wrong, the hook exits 0, at worst with nothing printed.
-- **Log.** Each run that gives something leaves one line in `~/.hermes/plugin-data/hermes-hub/priors.jsonl`: the
-  time, the harness, the size and the recall count. The text is never logged, and prompts that do not ask for the
-  hub leave nothing.
+- `SOUL.md`, `USER.md` and `MEMORY.md` from your Hermes home, as far as Hermes has them switched on, and a recall
+  from your local Hindsight server for the repository and the prompt. Recall runs no model and is left out after 4
+  seconds.
+- About 8,000 characters (2,000 tokens), in the form each harness reads: `additionalContext` for Codex CLI and
+  Claude Code, a system message for Antigravity, system-prompt text for OpenCode. It goes to that harness's model
+  provider, as anything in your prompt does; secret-looking text is masked first.
+- The hook always exits 0; at worst it prints nothing.
 
-The block holds about 8,000 characters, or 2,000 tokens. It goes to the model provider of the harness you use, as
-anything in your prompt does. Secret-looking text is masked first.
+### The `hermes` server
 
-## Install
+| Tool | What it does |
+| --- | --- |
+| `hermes_recall` | Searches your Hermes memory (Hindsight) for any question |
+| `hermes_tool` | Lists, describes and runs the Hermes tools switched on for this harness (settings `tools_<harness>`) |
+| `hermes_routing` | `status`, `updates`, `handoff`, `note`, `stop`, `restart`, `withdraw`, all through agent-routing's own `routing_workflow`, which decides and records each |
 
-```bash
-python3 scripts/install.py            # the plan
-python3 scripts/install.py --apply    # backs up, copies to ~/.hermes/plugins/hermes-hub, enables it
-hermes hub                            # status, the priors' size, each harness
-hermes hub priors                     # the block a session here would get
+- **Gate.** A call is answered only for a session the hub is on in: the server maps the caller's process (the
+  socket's peer pid) to the harness session that asked for the hub (`sessions.json`); OpenCode names the session in
+  each call. Otherwise, and under Off, it says why and refuses.
+- **Limits.** At most 4 calls run at once across all harnesses; another gets "busy" at once. Hermes runs each tool
+  with its own hooks and rules, non-interactive, so a tool that needs an approval is refused.
+- **Never served,** whatever the lists say: Hermes's shell, files and code tools, subagents, memory writes, skills,
+  scheduled jobs, the browser and desktop control, and anything that sends.
+- **The gateway only.** The servers start in the process that holds Hermes's live gateway runner and is the one
+  `gateway.pid` names, never in a Kanban worker, the CLI or another process that loads plugins. Whatever goes wrong
+  there is logged and never stops the gateway.
+- **Off switch.** The `serving` setting (Settings → Plugins → hermes-hub, or `hermes plugins config hermes-hub`)
+  refuses every call at once; the priors hook is not affected.
+
+### Data
+
+Under `~/.hermes/plugin-data/hermes-hub/`:
+
+| File | What it holds |
+| --- | --- |
+| `use.json` | Each harness's choice, for the hooks |
+| `sessions.json` | The sessions the hub is on in |
+| `priors.jsonl` | One line per priors block given: time, harness, size, recall count; never the text |
+| `serve/<harness>/calls.jsonl` | One line per call (the last 500): the tool, and for `hermes_tool` the Hermes tool it named; never arguments or answers |
+| `serve/status.json` | Which gateway process serves, since when, and for which harnesses |
+
+### Setup and undo
+
+- **Backups.** Before its first change, setup copies every file it, or the harness's own commands, may change to
+  `~/.hermes/backups/hermes-hub-<harness>-<time>/`.
+- **Undo** runs the harness's own uninstall, then goes file by file: a file setup created is removed; a file unchanged
+  apart from the hub's entry is restored byte for byte; a file you changed since keeps your changes, minus the hub's
+  entry.
+- A harness set up by hub 0.6.0 or earlier has hooks with a mode in their command: run `hermes hub setup <harness>`
+  once more for the choices to apply (`hermes hub` says so).
+
+### Settings
+
+`plugins.entries.hermes-hub` in `config.yaml`, or Settings → Plugins → hermes-hub: `serving`; `use_codex_cli`,
+`use_claude_code`, `use_antigravity`, `use_opencode` (`off`, `ask`, `always`); `tools_codex_cli`,
+`tools_claude_code`, `tools_antigravity`, `tools_opencode` (lists of tools, toolsets or `connections`).
+
+### Status and what's next
+
+Codex CLI, Claude Code, Antigravity and OpenCode are supported. Next: whether sessions write back to Hermes's memory
+(a shared bank, one per repository, or none), decided after a week of use; more harnesses; later, choosing the
+harness and model that plans routed work. See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
+
+### Development
+
 ```
-
-## Set up a harness
-
-```bash
-hermes hub setup codex --dry-run      # what it would change
-hermes hub setup codex                # backs up, then writes the hooks (When I ask)
-hermes hub setup codex --mode always  # starts with Always instead
-hermes hub undo codex                 # back to before
+plugin/hermes-hub/   the installable plugin: hub/ (servers, CLI, setup, harness_kit), bin/, desktop/plugin.js
+tests/               offline tests (89)
+scripts/             install.py, check.sh, live/ (real claude and agy in scratch homes, no model call)
 ```
-
-| Harness | What setup writes | Before it works |
-| --- | --- | --- |
-| Codex CLI | Hook groups in `~/.codex/hooks.json` (`$CODEX_HOME`), and the MCP server `hermes` in a marked block of `config.toml` | Trust the hooks once in Codex: `/hooks`. Codex runs no new or changed hook before you trust it. A change of choice changes no hook, so it needs no new trust |
-| Claude Code | The plugin `hermes-hub` (hooks and the MCP server `hermes`), from a local marketplace in the hub's data folder. It is installed with `claude plugin marketplace add` and `claude plugin install … --scope user`. `~/.claude/settings.json` gets only Claude Code's own records | Nothing: it works from the next session. This includes the Claude app's Code tab |
-| Antigravity | The plugin `hermes-hub` (two hooks and the MCP server `hermes`), installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: it works from the next conversation, in the CLI and in the Antigravity app, which shares that folder |
-| OpenCode | One file, the plugin `~/.config/opencode/plugins/hermes-hub.js`, which OpenCode loads by itself. It adds the MCP server `hermes` through OpenCode's plugin API, so no OpenCode config file changes; undo deletes the file | `opencode service restart` once: OpenCode runs its sessions in a background service, which loads plugins when it starts (the restart ends the sessions running in it) |
-
-**The tools.** The Hermes gateway serves `hermes_recall`, `hermes_tool` and `hermes_routing` to the `hermes` MCP
-server, for the sessions you turned the hub on in. Turn serving off with the `serving` switch under Settings → Plugins →
-hermes-hub, or with `hermes plugins config hermes-hub`. Each call leaves one line in
-`~/.hermes/plugin-data/hermes-hub/serve/<harness>/calls.jsonl` (for `hermes_tool`, the tool it named, never the
-arguments or the answer), and `hermes hub` shows the latest.
-
-**Which Hermes tools a harness gets.** None at first. Switch them on per harness:
-
-```bash
-hermes hub tools
-```
-
-```bash
-hermes hub tools claude-code on vision mcp-obsidian
-```
-
-```bash
-hermes hub tools claude-code off mcp-obsidian
-```
-
-The first lists what the gateway can serve and what each harness has. A name is a tool (`vision_analyze`), a whole
-toolset (`web`, `mcp-obsidian`) or `connections`, your connected accounts, read only. The same lists are under
-Settings → Plugins → hermes-hub (`tools_codex_cli`, `tools_claude_code`, `tools_antigravity`, `tools_opencode`), and a change counts
-from the next call. Never served, whatever the lists say: Hermes's shell, files and code tools, subagents, memory
-writes, skills, scheduled jobs, the browser and desktop control, and anything that sends. Hermes runs each call with
-its own hooks and rules, and grants no approval: a tool that asks for one is refused, since nobody is there to
-answer.
-
-**Backups.** Before its first change, setup copies every file that it, or the harness's own commands, may change to
-`~/.hermes/backups/hermes-hub-<harness>-<time>/`.
-
-**Undo.** Undo runs the harness's own uninstall, then goes through the files one by one:
-
-- A file setup created is removed.
-- A file that is unchanged apart from the hub's entry is restored from its backup, byte for byte.
-- A file you changed since setup keeps your changes, minus the hub's entry.
-
-Run undo for each harness before you remove the hub, since the hooks need its script.
-
-## Development
 
 ```bash
 scripts/check.sh                                                     # tests, plugin doctor, validate
-~/.hermes/hermes-agent/venv/bin/python scripts/live/setup_check.py   # real claude/agy in scratch homes, no model call
+~/.hermes/hermes-agent/venv/bin/python scripts/live/setup_check.py   # setup, a second setup and undo in scratch homes
 ```
 
-`plugin/hermes-hub/hub/harness_kit` is the **master copy** of the harness code that the hub shares with
-agent-routing. Routing carries a pinned copy. To change the kit:
-
-1. Change it here and commit.
-2. Run `scripts/sync-kit.py` in routing, which copies the kit and writes `harness_kit.pin.json`.
-
-Routing's tests fail when its copy drifts from the pin. Neither plugin imports the other.
+`hub/harness_kit` is the master copy of the harness code shared with agent-routing. To change it, change it here and
+commit, then run `scripts/sync-kit.py` in routing, which copies it and writes `harness_kit.pin.json`. Routing's tests
+fail when its copy drifts. Neither plugin imports the other.
