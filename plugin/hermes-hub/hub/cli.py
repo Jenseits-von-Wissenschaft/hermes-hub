@@ -2,8 +2,11 @@
 
     hermes hub [status]
     hermes hub priors [--cwd DIR] [--prompt TEXT]
-    hermes hub setup <harness> [--dry-run] [--undo]
+    hermes hub setup <harness> [--mode ask|always] [--dry-run] [--undo]
     hermes hub undo <harness>
+
+Modes: ask (the default) gives the priors only once you ask for your hub in a prompt ("use my Hermes hub"), for
+the rest of that session; always gives them to every new session.
 
 Harnesses: codex-cli (codex), claude-code (claude), antigravity (agy). The hub's settings page comes with HB3.
 """
@@ -46,7 +49,7 @@ def hook_check(places):
 
 def status_text(places):
     found = priors.summary(places.home)
-    lines = [f'Hermes hub {VERSION}: your Hermes priors at the start of your own coding sessions.', '',
+    lines = [f'Hermes hub {VERSION}: your Hermes priors in your own coding sessions.', '',
              f"Priors here: working style {found['style_chars']:,} characters (SOUL.md), memory files "
              f"{found['memory_chars']:,} ({', '.join(found['memory_files']) or 'none'}), Hindsight recall "
              + ('on' if found['recall'] else 'off (not the memory provider, or not local)'),
@@ -54,7 +57,8 @@ def status_text(places):
     runs = priors_cli.recent(places.home, 300)
     for item in harnesses.status(places):
         if item['set_up']:
-            state = f"set up {_ago(item['at'])}"
+            state = f"set up {_ago(item['at'])}, " + ('on request ("use my Hermes hub")' if item['mode'] == 'ask'
+                                                       else 'at every session start')
             if item['entry_present'] is not True:
                 state += ", but the hub's entry is missing from its config: run setup again"
         else:
@@ -70,9 +74,11 @@ def status_text(places):
                     f"{last.get('chars', 0):,} characters, {last.get('recalled', 0)} memories recalled "
                     f"in {last.get('seconds', 0)} s" + (f" ({last['recall_problem']})" if last.get('recall_problem')
                                                          else ''))
-            lines.append(f"  last session start {_ago(last.get('at'))}: {what}")
-    lines += ['', 'Set one up: hermes hub setup <harness> (--dry-run shows the plan first); take it out again: '
-                  'hermes hub undo <harness>. Preview: hermes hub priors.']
+            kind = ('last asked' + (' (turned on)' if last.get('turned_on') else ' (again)')
+                    if last.get('event') == 'prompt' else 'last session start')
+            lines.append(f"  {kind} {_ago(last.get('at'))}: {what}")
+    lines += ['', 'Set one up: hermes hub setup <harness> [--mode ask|always] (--dry-run shows the plan first); take '
+                  'it out again: hermes hub undo <harness>. Preview: hermes hub priors.']
     return '\n'.join(lines)
 
 
@@ -88,7 +94,7 @@ def priors_text(places, cwd=None, prompt=''):
 
 
 def report_text(report, *, undo=False):
-    lines = [f"{harnesses.LABELS[report['harness']]}: " + ('taken out' if undo else 'set up'),
+    lines = [f"{harnesses.LABELS[report['harness']]}: " + ('taken out' if undo else f"set up, mode {report['mode']}"),
              *[f'- {line}' for line in report['done']], f"Backup: {report['backup']}"]
     if report.get('next'):
         lines += ['', 'Next, yourself:', *[f'- {line}' for line in report['next']]]
@@ -108,13 +114,14 @@ def run(args, places=None):
                 print(f'usage: hermes hub {action} <harness>: {", ".join(harnesses.HARNESSES)}')
                 return 2
             undoing = action == 'undo' or getattr(args, 'undo', False)
+            mode = getattr(args, 'mode', None)
             if getattr(args, 'dry_run', False) and not undoing:
-                print('Setup would:\n' + '\n'.join(f'- {line}' for line in harnesses.plan(places, args.harness)))
+                print('Setup would:\n' + '\n'.join(f'- {line}' for line in harnesses.plan(places, args.harness, mode)))
                 print('\nDry run only: nothing changed.')
             elif undoing:
                 print(report_text(harnesses.undo(places, args.harness), undo=True))
             else:
-                print(report_text(harnesses.setup(places, args.harness)))
+                print(report_text(harnesses.setup(places, args.harness, mode)))
         else:
             print(f'hermes hub: unknown action {action}')
             return 2
@@ -127,6 +134,8 @@ def run(args, places=None):
 def setup_parser(parser):
     parser.add_argument('action', nargs='?', choices=('status', 'priors', 'setup', 'undo'), default='status')
     parser.add_argument('harness', nargs='?', help='setup/undo: codex-cli, claude-code or antigravity')
+    parser.add_argument('--mode', choices=harnesses.MODES, help='setup: ask (default: priors once you ask for your '
+                        'hub in a prompt) or always (every session start)')
     parser.add_argument('--undo', action='store_true', help='setup: take the hub out again')
     parser.add_argument('--dry-run', action='store_true', help='setup: show the plan, change nothing')
     parser.add_argument('--cwd', help='priors: the folder a session works in (default: here)')

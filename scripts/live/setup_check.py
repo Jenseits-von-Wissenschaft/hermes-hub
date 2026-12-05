@@ -45,9 +45,9 @@ def check(harnesses, places, harness, root, seeds):
         (root / relative).parent.mkdir(parents=True, exist_ok=True)
         (root / relative).write_text(text)
     before = snapshot(root)
-    first = harnesses.setup(places, harness)
+    first = harnesses.setup(places, harness)  # ask mode, the default
     present = harnesses.PRESENT[harness](places)
-    harnesses.setup(places, harness)
+    harnesses.setup(places, harness, 'always')  # again, switching modes
     again = harnesses.PRESENT[harness](places)
     report = harnesses.undo(places, harness)
     after = snapshot(root)

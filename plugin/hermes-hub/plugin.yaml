@@ -1,6 +1,6 @@
 manifest_version: 2
 name: hermes-hub
-version: 0.1.0
+version: 0.2.0
 description: Hermes in your own coding sessions. Codex CLI, Claude Code and Antigravity start each session with your Hermes priors (working style, memory, a Hindsight recall), read only.
 requires_hermes: ">=0.23.0"
 tags: [harness, codex, claude-code, antigravity, memory]

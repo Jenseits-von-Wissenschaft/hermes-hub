@@ -81,3 +81,85 @@ def test_the_launcher_finds_a_python_and_prints_the_hook_json(home, tmp_path):
     broken = subprocess.run([str(PLUGIN / 'bin' / 'hermes-priors'), '--harness', 'nope'], input='{}',
                             capture_output=True, text=True, env=environ, timeout=30)
     assert broken.returncode == 0 and broken.stdout == ''
+
+
+# --- ask mode: the prompt hook --------------------------------------------------------------------------------------
+
+def test_the_hub_is_asked_for_with_my_hermes_hub_only():
+    for text in ('use my Hermes hub', 'Please USE MY HERMES HUB to fix this', 'with my hermes-hub, check the CI',
+                 'ask my\nHermes hub', 'consult my HermesHub'):
+        assert priors_cli.asked(text), text
+    for text in ('fix the Hermes hub tests', 'use the Hermes hub repo', 'my hermes notes', 'use my hermes hubs', '',
+                 None):
+        assert not priors_cli.asked(text), text
+
+
+def test_asking_turns_the_hub_on_for_the_session_then_recalls_for_each_new_ask(home):
+    seen = []
+    payload = {'session_id': 's1', 'cwd': '/tmp/proj', 'prompt': 'use my Hermes hub to plan the release'}
+    assert priors_cli.prompt('claude-code', dict(payload, prompt='plan the release'), home=home, environ={}) == \
+        (None, None)  # not asked: nothing, and nothing to log
+    assert not priors_cli.is_on(home, 'claude-code:s1')
+    output, line = priors_cli.prompt('claude-code', payload, home=home, recaller=_recaller(seen), environ={})
+    text = output['hookSpecificOutput']['additionalContext']
+    assert output['hookSpecificOutput']['hookEventName'] == 'UserPromptSubmit'
+    assert text.startswith(priors_cli.ASKED) and 'Prefer short answers' in text and line['turned_on']
+    assert seen[0][0] == 'work in the folder proj; use my Hermes hub to plan the release'
+    assert priors_cli.is_on(home, 'claude-code:s1') and not priors_cli.is_on(home, 'codex-cli:s1')
+    output, line = priors_cli.prompt('claude-code', dict(payload, prompt='use my Hermes hub: what about CI?'),
+                                     home=home, recaller=_recaller(seen), environ={})
+    text = output['hookSpecificOutput']['additionalContext']
+    assert text.startswith(priors_cli.AGAIN) and 'Prefer short answers' not in text
+    assert 'The user prefers small steps.' in text and 'turned_on' not in line and line['recalled'] == 1
+
+
+def test_antigravity_answers_on_a_turns_first_model_call_only(home):
+    payload = {'conversationId': 'c1', 'workspacePaths': ['/tmp/proj'], 'lastUserInput': 'use my hermes hub please',
+               'invocationNum': 2}
+    assert priors_cli.prompt('antigravity', payload, home=home, recaller=_recaller([]), environ={}) == (None, None)
+    output, line = priors_cli.prompt('antigravity', dict(payload, invocationNum=0), home=home,
+                                     recaller=_recaller([]), environ={})
+    assert output['injectSteps'][0]['systemMessage']['systemMessage'].startswith(priors_cli.ASKED)
+    assert priors_cli.is_on(home, 'antigravity:c1') and line['event'] == 'prompt'
+
+
+def test_in_ask_mode_only_sessions_the_hub_is_on_in_get_the_priors_after_a_compaction(home):
+    payload = {'session_id': 's2', 'cwd': '/tmp', 'source': 'compact'}
+    assert priors_cli.session('codex-cli', payload, home=home, environ={}, mode='ask') == (None, None)
+    priors_cli.turn_on(home, 'codex-cli:s2', harness='codex-cli', cwd='/tmp')
+    output, line = priors_cli.session('codex-cli', payload, home=home, environ={}, mode='ask')
+    assert output['hookSpecificOutput']['additionalContext'].startswith(priors_cli.COMPACTED) and line['mode'] == 'ask'
+    assert priors_cli.session('codex-cli', payload, home=home, environ={'HERMES_ROUTED_STEP': 't'}, mode='ask') == \
+        (None, None)
+    assert priors_cli.prompt('codex-cli', {'session_id': 's3', 'prompt': 'use my hermes hub'}, home=home,
+                             environ={'HERMES_ROUTED_STEP': 't'}) == (None, None)
+
+
+def test_the_session_record_keeps_the_newest(home, monkeypatch):
+    monkeypatch.setattr(priors_cli, 'SESSIONS_KEEP', 2)
+    for number, at in enumerate((100.0, 300.0, 200.0)):
+        priors_cli.turn_on(home, f'claude-code:s{number}', harness='claude-code', cwd='/', now=at)
+    assert set(json.loads(priors_cli.sessions_path(home).read_text())) == {'claude-code:s1', 'claude-code:s2'}
+    priors_cli.turn_on(home, 'claude-code:new', harness='claude-code', cwd='/', now=300.0 + 31 * 86400)
+    assert set(json.loads(priors_cli.sessions_path(home).read_text())) == {'claude-code:new'}
+
+
+def _launch(arguments, payload, home, tmp_path):
+    environ = {'PATH': os.environ['PATH'], 'HOME': str(tmp_path), 'HERMES_HOME': str(tmp_path / 'no-venv')}
+    return subprocess.run([str(PLUGIN / 'bin' / 'hermes-priors'), *arguments, '--home', str(home)],
+                          input=json.dumps(payload), capture_output=True, text=True, env=environ, timeout=30)
+
+
+def test_the_launcher_screens_prompts_and_antigravity_always_gets_json(home, tmp_path):
+    ask = ['--mode', 'ask', '--event', 'prompt']
+    done = _launch(['--harness', 'claude-code', *ask], {'session_id': 'x', 'prompt': 'fix the tests'}, home, tmp_path)
+    assert done.returncode == 0 and done.stdout == ''
+    done = _launch(['--harness', 'antigravity', *ask], {'lastUserInput': 'fix the tests'}, home, tmp_path)
+    assert done.returncode == 0 and done.stdout == '{}'
+    done = _launch(['--harness', 'antigravity', *ask], {'lastUserInput': 'my hermes notes', 'invocationNum': 0},
+                   home, tmp_path)  # past the screen, but not asked: Python prints nothing, the launcher {}
+    assert done.stdout == '{}'
+    done = _launch(['--harness', 'codex-cli', *ask], {'session_id': 'y', 'cwd': '/', 'prompt': 'Use my Hermes hub'},
+                   home, tmp_path)
+    assert json.loads(done.stdout)['hookSpecificOutput']['hookEventName'] == 'UserPromptSubmit'
+    assert [r.get('turned_on') for r in priors_cli.recent(home)] == [True]  # the screened prompts left no line

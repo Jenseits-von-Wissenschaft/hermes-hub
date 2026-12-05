@@ -33,15 +33,41 @@ def test_the_hook_command_runs_the_plugins_hermes_priors_and_names_a_non_default
 
 
 def test_codex_setup_creates_hooks_json_and_undo_removes_it(places):
-    report = harnesses.setup(places, 'codex')
+    report = harnesses.setup(places, 'codex', 'always')
     group = _hooks(places)['hooks']['SessionStart'][0]
-    assert group['matcher'] == 'startup|clear|compact'
+    assert group['matcher'] == 'startup|clear|compact' and '--mode' not in group['hooks'][0]['command']
     assert group['hooks'][0]['additionalContextLimit'] == 4000 and group['hooks'][0]['timeout'] == 15
-    assert any('/hooks' in line for line in report['next'])
+    assert any('/hooks' in line for line in report['next']) and report['mode'] == 'always'
     assert harnesses.load_state(places.home)['codex-cli']['installed'] is True
     report = harnesses.undo(places, 'codex-cli')
     assert not (places.codex / 'hooks.json').exists() and 'removed (setup created it)' in report['done'][-1]
     assert 'codex-cli' not in harnesses.load_state(places.home)
+
+
+def test_codex_ask_mode_hooks_the_prompt_and_switching_modes_replaces_the_hubs_groups(places):
+    places.codex.mkdir(parents=True)
+    original = '{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}}'
+    (places.codex / 'hooks.json').write_text(original)
+    report = harnesses.setup(places, 'codex')  # ask is the default
+    hooks = _hooks(places)['hooks']
+    assert report['mode'] == 'ask' and harnesses.load_state(places.home)['codex-cli']['mode'] == 'ask'
+    mine, ours = hooks['UserPromptSubmit']
+    assert mine['hooks'][0]['command'] == 'echo mine' and 'matcher' not in ours
+    assert ours['hooks'][0]['command'].endswith('--harness codex-cli --mode ask --event prompt --home ' +
+                                                str(places.home))
+    assert hooks['SessionStart'][0]['matcher'] == 'compact' and '--mode ask' in hooks['SessionStart'][0]['hooks'][0][
+        'command'] and '--event' not in hooks['SessionStart'][0]['hooks'][0]['command']
+    harnesses.setup(places, 'codex', 'always')
+    hooks = _hooks(places)['hooks']
+    assert hooks['UserPromptSubmit'] == [mine] and hooks['SessionStart'][0]['matcher'] == 'startup|clear|compact'
+    harnesses.setup(places, 'codex')  # again without a mode: keeps always
+    assert _hooks(places)['hooks']['SessionStart'][0]['matcher'] == 'startup|clear|compact'
+    harnesses.setup(places, 'codex', 'ask')
+    assert harnesses.codex_present(places)
+    harnesses.undo(places, 'codex')
+    assert (places.codex / 'hooks.json').read_text() == original
+    with pytest.raises(harnesses.SetupError, match='unknown mode'):
+        harnesses.setup(places, 'codex', 'sometimes')
 
 
 def test_codex_keeps_the_users_hooks_and_undo_restores_the_file_byte_for_byte(places):
@@ -81,8 +107,10 @@ def test_claude_setup_installs_the_plugin_with_claudes_own_commands_and_undo_res
     (places.claude / 'settings.json').write_text(original)
     report = harnesses.setup(places, 'claude-code')
     plugin = harnesses.claude_marketplace(places) / 'plugins' / 'hermes-hub'
-    hook = json.loads((plugin / 'hooks' / 'hooks.json').read_text())['hooks']['SessionStart'][0]
-    assert hook['matcher'] == 'startup|clear|compact' and '--harness claude-code' in hook['hooks'][0]['command']
+    hooks = json.loads((plugin / 'hooks' / 'hooks.json').read_text())['hooks']
+    assert hooks['SessionStart'][0]['matcher'] == 'compact' and 'matcher' not in hooks['UserPromptSubmit'][0]
+    assert '--harness claude-code --mode ask --event prompt' in hooks['UserPromptSubmit'][0]['hooks'][0]['command']
+    assert any('use my Hermes hub' in line for line in report['next'])
     market = json.loads((harnesses.claude_marketplace(places) / '.claude-plugin' / 'marketplace.json').read_text())
     assert market['plugins'][0]['source'] == './plugins/hermes-hub' and market['name'] == 'hermes-hub'
     assert json.loads((places.claude / 'settings.json').read_text())['enabledPlugins']['hermes-hub@hermes-hub']
@@ -115,9 +143,13 @@ def test_antigravity_setup_installs_a_global_plugin_and_undo_takes_it_out(places
     report = harnesses.setup(places, 'antigravity')
     installed = harnesses.agy_installed(places)
     hooks = json.loads((installed / 'hooks.json').read_text())
-    assert '--harness antigravity' in hooks['hermes-hub']['SessionStart'][0]['command']
+    command = hooks['hermes-hub']['PreInvocation'][0]['command']
+    assert '--harness antigravity --mode ask --event prompt' in command and command.startswith('test -x ')
+    assert command.endswith("|| printf '{}'") and list(hooks['hermes-hub']) == ['PreInvocation']
     assert any('Antigravity app' in line for line in report['next'])
-    harnesses.setup(places, 'antigravity')  # again: replaced, not refused
+    harnesses.setup(places, 'antigravity', 'always')  # again: replaced, not refused
+    hooks = json.loads((installed / 'hooks.json').read_text())
+    assert list(hooks['hermes-hub']) == ['SessionStart']
     harnesses.undo(places, 'antigravity')
     assert not installed.exists() and not (places.gemini / 'import_manifest.json').exists()
 
@@ -155,7 +187,7 @@ def test_the_cli_shows_status_a_dry_run_and_setup(places, capsys):
     assert 'Next, yourself' in capsys.readouterr().out
     assert cli.run(SimpleNamespace(action='status'), places) == 0
     out = capsys.readouterr().out
-    assert 'Codex CLI (codex-cli): set up just now' in out and 'Hook: ok' in out
+    assert 'Codex CLI (codex-cli): set up just now, on request ("use my Hermes hub")' in out and 'Hook: ok' in out
     assert 'Claude Code (claude-code): not set up' in out
     assert cli.run(SimpleNamespace(action='setup', harness='codex', dry_run=False, undo=True), places) == 0
     assert 'taken out' in capsys.readouterr().out

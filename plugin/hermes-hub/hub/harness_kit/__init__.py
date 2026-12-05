@@ -10,10 +10,10 @@ The master copy lives in hermes-hub (``plugin/hermes-hub/hub/harness_kit``). age
   only, since it runs in the harness's environment, not in Hermes).
 - ``context``: the user's Hermes memory as a prompt section, and the user's skills linked where a harness loads them.
 - ``priors``: the Hermes priors (working style, memory files, a Hindsight recall for the work) and Hindsight recall.
-- ``places``: the MCP server entry each harness reads, and what its session-start hook prints, in its own shape.
+- ``places``: the MCP server entry each harness reads, and what its session and prompt hooks print, in its own shape.
 - ``redact``: secret-looking text masked before it leaves Hermes.
 
 Rules for this package: standard library and Hermes's own modules only, and never an import of the plugin that
 carries it (each carrying plugin's tests check both), so the same files can move between plugins unchanged.
 """
-VERSION = '0.3.0'  # 0.3.0: config without PyYAML, session priors (focus, limit), hook output shapes
+VERSION = '0.3.1'  # 0.3.1: prompt hooks (PROMPT_EVENTS); 0.3.0: config without PyYAML, session priors, hook shapes

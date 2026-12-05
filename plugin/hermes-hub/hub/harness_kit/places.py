@@ -11,9 +11,10 @@ for one stdio MCP server, with the call timeout matched to the proxy's (image ge
 | DeepSeek Harness | the ``config`` of a ``@deepseek-ai/dsh-mcp-client`` row |
 | Antigravity CLI | ``mcpServers.<name>`` of a plugin's ``mcp_config.json`` |
 
-``session_context`` is what a harness's session-start hook prints to add text to a new session's context
-(the hub's ``hermes-priors``). A harness that routing runs for a routed step has ``ROUTED_STEP_ENV`` in its
-environment: the step's priors are in its prompt already, so the hub's hook gives none.
+``session_context`` is what a harness's hook prints to add text to a session's context (the hub's
+``hermes-priors``): at session start, or on the user's prompt (``PROMPT_EVENTS``). A harness that routing runs
+for a routed step has ``ROUTED_STEP_ENV`` in its environment: the step's priors are in its prompt already, so the
+hub's hook gives none.
 """
 SERVER = 'hermes'  # the server's name in every harness: its tools read mcp__hermes__<tool>
 CALL_SECONDS = 900  # as proxy.CALL_SECONDS
@@ -22,6 +23,10 @@ ROUTED_STEP_ENV = 'HERMES_ROUTED_STEP'  # set by agent-routing for the harnesses
 # What each harness's SessionStart hook prints on stdout to add context, and the most text it takes there.
 SESSION_HARNESSES = ('codex-cli', 'claude-code', 'antigravity')
 SESSION_CHARS = {'claude-code': 10000, 'codex-cli': 10000, 'antigravity': 10000}  # Claude Code cuts at 10,000
+# The hook each harness runs on the user's prompt, with the prompt in its input: Codex CLI and Claude Code once per
+# prompt (``prompt``); Antigravity before every model call of a turn (``lastUserInput``; ``invocationNum`` is 0 on
+# the turn's first call, probed with agy 1.5.24 on 2026-12-04).
+PROMPT_EVENTS = {'codex-cli': 'UserPromptSubmit', 'claude-code': 'UserPromptSubmit', 'antigravity': 'PreInvocation'}
 
 
 def claude_server(command):
@@ -48,8 +53,9 @@ def antigravity_server(command):
     return {'command': command[0], 'args': list(command[1:])}
 
 
-def session_context(harness, text):
-    """The JSON a harness's SessionStart hook prints to add ``text`` to the new session's context.
+def session_context(harness, text, event='SessionStart'):
+    """The JSON a harness's hook prints to add ``text`` to the session's context: ``SessionStart``, or the prompt
+    hook of ``PROMPT_EVENTS``.
 
     - Codex CLI and Claude Code: ``hookSpecificOutput.additionalContext`` (Claude Code saves output over 10,000
       characters to a file and shows a preview; Codex over the hook's ``additionalContextLimit`` tokens).
@@ -58,5 +64,5 @@ def session_context(harness, text):
     if harness == 'antigravity':
         return {'injectSteps': [{'systemMessage': {'systemMessage': text}}]}
     if harness in ('codex-cli', 'claude-code'):
-        return {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': text}}
-    raise ValueError(f'no session-start hook for {harness}')
+        return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}
+    raise ValueError(f'no session hook for {harness}')
