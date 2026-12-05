@@ -1,7 +1,7 @@
 manifest_version: 2
 name: hermes-hub
-version: 0.3.0
-description: Hermes in your own coding sessions, on request. Say "use my Hermes hub" in Codex CLI, Claude Code or Antigravity, and the session gets your Hermes priors (working style, memory, a Hindsight recall) and the hub's read-only tools.
+version: 0.4.0
+description: Hermes in your own coding sessions, on request. Say "use my Hermes hub" in Codex CLI, Claude Code or Antigravity, and the session gets your Hermes priors (working style, memory, a Hindsight recall) and the hub's tools: a Hindsight search, and the Hermes tools you switch on per harness.
 requires_hermes: ">=0.23.0"
 tags: [harness, codex, claude-code, antigravity, memory, mcp]
 provides_tools: []
@@ -12,3 +12,18 @@ config_schema:
     default: true
     label: Serve your sessions
     description: The hub's tools in your Codex CLI, Claude Code and Antigravity sessions, for the sessions you turned the hub on in ("use my Hermes hub"). Off, every call is refused at once; the priors hook is not affected.
+  tools_codex_cli:
+    type: list
+    default: []
+    label: Hermes tools for Codex CLI
+    description: The Hermes tools Codex CLI sessions get through hermes_tool, once you turn the hub on in a session. Name a tool (vision_analyze), a toolset (web, mcp-obsidian) or connections (your connected accounts, read only). Shell, files, code, memory writes, sending and approvals are never served. hermes hub tools lists what can be switched on.
+  tools_claude_code:
+    type: list
+    default: []
+    label: Hermes tools for Claude Code
+    description: The Hermes tools Claude Code sessions get through hermes_tool, once you turn the hub on in a session. Name a tool (vision_analyze), a toolset (web, mcp-obsidian) or connections (your connected accounts, read only). Shell, files, code, memory writes, sending and approvals are never served. hermes hub tools lists what can be switched on.
+  tools_antigravity:
+    type: list
+    default: []
+    label: Hermes tools for Antigravity
+    description: The Hermes tools Antigravity sessions get through hermes_tool, once you turn the hub on in a session. Name a tool (vision_analyze), a toolset (web, mcp-obsidian) or connections (your connected accounts, read only). Shell, files, code, memory writes, sending and approvals are never served. hermes hub tools lists what can be switched on.

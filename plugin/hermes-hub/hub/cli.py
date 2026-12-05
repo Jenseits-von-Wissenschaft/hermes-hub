@@ -4,11 +4,14 @@
     hermes hub priors [--cwd DIR] [--prompt TEXT]
     hermes hub setup <harness> [--mode ask|always] [--dry-run] [--undo]
     hermes hub undo <harness>
+    hermes hub tools [<harness> on|off <tool|toolset|connections> ...]
 
 Modes: ask (the default) gives the priors only once you ask for your hub in a prompt ("use my Hermes hub"), for
 the rest of that session; always gives them to every new session.
 
-Harnesses: codex-cli (codex), claude-code (claude), antigravity (agy). The hub's settings page comes with HB3.
+Harnesses: codex-cli (codex), claude-code (claude), antigravity (agy). Tools: each session the hub is on in gets
+``hermes_recall``, and through ``hermes_tool`` the Hermes tools switched on for its harness (none at first). The same
+switches are on Settings → Plugins → hermes-hub.
 """
 import json
 import os
@@ -16,7 +19,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import VERSION, harnesses, priors_cli, runtime, serve, sessions
+from . import VERSION, harnesses, priors_cli, runtime, serve, sessions, switches
 from .harness_kit import context, priors
 
 
@@ -52,11 +55,11 @@ def serving_text(places):
     found = runtime.read_status(places.home)
     on = len(sessions.load(places.home))
     if found and runtime._alive(found.get('pid')):
-        return (f"Tools for your sessions (hermes_recall): served by the gateway (pid {found['pid']}, since "
+        return (f"Tools for your sessions (hermes_recall, hermes_tool): served by the gateway (pid {found['pid']}, since "
                 f"{_ago(found.get('at'))}); {on} session{'s' * (on != 1)} turned on. Off switch: Settings → Plugins → "
                 'hermes-hub, or hermes plugins config hermes-hub')
-    return ('Tools for your sessions: not served now. The gateway serves them once it has loaded hub 0.3.0: restart '
-            'it when Hermes is idle (hermes gateway restart).')
+    return (f'Tools for your sessions: not served now. The gateway serves them once it has loaded hub {VERSION}: '
+            'restart it when Hermes is idle (hermes gateway restart).')
 
 
 def calls_text(places, harness):
@@ -75,7 +78,10 @@ def calls_text(places, harness):
     last = calls[-1]
     what = (f"refused ({last['refused']})" if last.get('refused') else
             f"{'ok' if last.get('ok') else 'failed'} in {last.get('seconds', 0)} s")
-    return f"  last tool call {_ago(last.get('at'))}: {last.get('tool')} {what}; {len(calls)} recent"
+    tool = last.get('tool')
+    if tool == 'hermes_tool':
+        tool += f" ({last.get('action')}{' ' + last['inner'] if last.get('inner') else ''})"
+    return f"  last tool call {_ago(last.get('at'))}: {tool} {what}; {len(calls)} recent"
 
 
 def status_text(places):
@@ -116,6 +122,68 @@ def status_text(places):
     return '\n'.join(lines)
 
 
+def _switched(ctx, harness):
+    try:
+        return switches.clean(ctx.get_config(switches.key(harness), []))
+    except Exception:
+        return []
+
+
+def tools_text(places, ctx):
+    """The tools switched on per harness, and what the gateway can serve."""
+    found = switches.read_catalogue(places.home)
+    rows = found['tools'] if found else []
+    lines = ['Hermes tools for your sessions, through hermes_tool once you turn the hub on in a session '
+             '(hermes_recall is always there):', '']
+    for harness in harnesses.HARNESSES:
+        on = _switched(ctx, harness)
+        lines.append(f"- {harnesses.LABELS[harness]} ({harness}): {', '.join(on) if on else 'none switched on'}")
+    lines.append('')
+    if not found:
+        lines.append(f'The gateway has not listed the tools it can serve yet: it does once it runs hub {VERSION} '
+                     '(restart it when Hermes is idle: hermes gateway restart).')
+    else:
+        lines.append(f"The gateway can serve these ({_ago(found.get('at'))}); switch on a tool, a whole toolset or "
+                     'connections (connected accounts, read only):')
+        toolset = None
+        for row in rows:
+            if row['toolset'] != toolset:
+                toolset = row['toolset']
+                lines.append(f"  {toolset or '(no toolset)'}")
+            lines.append(f"    {row['name']}: {row['summary']}")
+    lines += ['', 'Never served: shell, files, code, subagents, memory writes, skills, scheduled jobs, sending and '
+                  'approvals.', 'Switch: hermes hub tools <harness> on|off <name> ... (also Settings → Plugins → '
+                  'hermes-hub). Takes effect on the next call; no restart.']
+    return '\n'.join(lines)
+
+
+def switch_tools(places, ctx, harness, verb, names):
+    """Switch tools on or off for a harness: (exit code, text)."""
+    if harness not in harnesses.HARNESSES:
+        return 2, f'hermes hub tools: the harness is one of {", ".join(harnesses.HARNESSES)}'
+    if verb not in ('on', 'off') or not names:
+        return 2, 'usage: hermes hub tools <harness> on|off <tool|toolset|connections> ...'
+    names = switches.clean(','.join(names))
+    from .harness_kit import rules
+    never = [name for name in names if name in rules.NEVER or name in rules.SEND_TOOLS
+             or name in rules.STATE_WRITE_TOOLS]
+    if verb == 'on' and never:
+        return 1, f"hermes hub tools: never served to harnesses: {', '.join(never)}"
+    found = switches.read_catalogue(places.home)
+    unknown = [name for name in names if found and not switches.known(name, found['tools'])]
+    if verb == 'on' and unknown:
+        return 1, (f"hermes hub tools: the gateway cannot serve {', '.join(unknown)}; hermes hub tools lists what it "
+                   'can')
+    on = _switched(ctx, harness)
+    on = [name for name in on if name not in names] if verb == 'off' else on + [n for n in names if n not in on]
+    ctx.set_config(switches.key(harness), on)
+    text = f"{harnesses.LABELS[harness]}: {', '.join(on) if on else 'no Hermes tools'} (from the next call)"
+    if verb == 'on' and not found:
+        text += ('\nNot checked: the gateway has not listed the tools it can serve yet. Names it cannot serve turn '
+                 'nothing on.')
+    return 0, text
+
+
 def priors_text(places, cwd=None, prompt=''):
     focus = priors.focus_for(cwd or os.getcwd(), prompt)
     started = time.time()
@@ -135,7 +203,7 @@ def report_text(report, *, undo=False):
     return '\n'.join(lines)
 
 
-def run(args, places=None):
+def run(args, places=None, ctx=None):
     places = places or harnesses.Places(context.hermes_home())
     action = getattr(args, 'action', None) or 'status'
     try:
@@ -156,6 +224,18 @@ def run(args, places=None):
                 print(report_text(harnesses.undo(places, args.harness), undo=True))
             else:
                 print(report_text(harnesses.setup(places, args.harness, mode)))
+        elif action == 'tools':
+            if ctx is None:
+                print('hermes hub tools: run it as hermes hub tools')
+                return 2
+            harness = getattr(args, 'harness', None)
+            if not harness:
+                print(tools_text(places, ctx))
+                return 0
+            rest = list(getattr(args, 'rest', None) or [])
+            code, text = switch_tools(places, ctx, harness, rest[0] if rest else '', rest[1:])
+            print(text)
+            return code
         else:
             print(f'hermes hub: unknown action {action}')
             return 2
@@ -166,8 +246,9 @@ def run(args, places=None):
 
 
 def setup_parser(parser):
-    parser.add_argument('action', nargs='?', choices=('status', 'priors', 'setup', 'undo'), default='status')
-    parser.add_argument('harness', nargs='?', help='setup/undo: codex-cli, claude-code or antigravity')
+    parser.add_argument('action', nargs='?', choices=('status', 'priors', 'setup', 'undo', 'tools'), default='status')
+    parser.add_argument('harness', nargs='?', help='setup/undo/tools: codex-cli, claude-code or antigravity')
+    parser.add_argument('rest', nargs='*', help='tools: on|off, then tool, toolset or connections names')
     parser.add_argument('--mode', choices=harnesses.MODES, help='setup: ask (default: priors once you ask for your '
                         'hub in a prompt) or always (every session start)')
     parser.add_argument('--undo', action='store_true', help='setup: take the hub out again')
@@ -177,5 +258,5 @@ def setup_parser(parser):
 
 
 def register_cli(ctx):
-    ctx.register_cli_command(name='hub', help='Hermes priors in your own coding sessions: status, preview, setup, undo',
-                             setup_fn=setup_parser, handler_fn=run)
+    ctx.register_cli_command(name='hub', help='Hermes in your own coding sessions: status, priors preview, setup, undo, '
+                             'tools', setup_fn=setup_parser, handler_fn=lambda args: run(args, ctx=ctx))

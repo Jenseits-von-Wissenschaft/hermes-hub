@@ -13,17 +13,23 @@ token there, and running proxies read it again (kit 0.4.0).
 - **Records.** One line per call in ``serve/<harness>/calls.jsonl``: tool, ok, seconds, size, never arguments or
   results; refusals are marked.
 
-Slice 1 serves ``hermes_recall`` (Hindsight, read only). ``hermes_tool`` and ``hermes_routing`` follow.
+Tools: ``hermes_recall`` (Hindsight, read only) and ``hermes_tool``, which lists, describes and runs the Hermes tools
+the user switched on for the harness (``switches.py``). Those run through Hermes's own dispatch with its hooks, in a
+context where no approval is ever granted: Hermes's gate finds no one to ask in a hub thread and refuses (see
+``refusing_approvals``). ``hermes_routing`` follows.
 """
 import json
+import os
+import re
 import socket
 import struct
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
-from . import NAME, sessions
-from .harness_kit import priors
+from . import NAME, sessions, switches
+from .harness_kit import priors, rules
 from .harness_kit import server as kit
 
 DATA = Path('plugin-data') / NAME
@@ -31,19 +37,36 @@ SLOTS = 4  # calls running at once, all harnesses together
 CALLS = 'calls.jsonl'
 CALLS_KEEP = 500
 PROCESS_SECONDS = 60  # how long a caller's harness process is remembered
+CATALOGUE_SECONDS = 60  # how long the list of tools the hub can serve is reused
+CATALOGUE_DELAY = 30  # after the gateway starts, when the list is first written (MCP servers connect meanwhile)
 SOL_LOCAL, LOCAL_PEERPID = 0, 0x002  # macOS <sys/un.h>; Python does not name them
 OFF_SESSION = ("hermes: the user has not turned their Hermes hub on in this session. If they want Hermes here, "
                "they say \"use my Hermes hub\" in a prompt; do not ask them for it unless Hermes would clearly help.")
 BUSY = 'hermes: Hermes is busy with other hub calls; try again in a moment.'
 OFF = 'hermes: the user has switched their Hermes hub off in its settings.'
 INSTRUCTIONS = ("Hermes, the user's own agent, for this session, but only once the user has asked for it with "
-                "\"use my Hermes hub\". Read-only.")
+                "\"use my Hermes hub\": hermes_recall searches what Hermes remembers about the user; hermes_tool "
+                "lists, describes and runs the Hermes tools the user switched on for this harness.")
+APPROVAL = ("hermes: {name} needs the user's approval in Hermes, and the hub never asks for approvals, so it did not "
+            "run. If the user wants it, they run it in Hermes itself.")
 
 RECALL = {
     'description': ("Search the user's Hermes memory (Hindsight) for what it knows about a question: their decisions, "
                     "preferences and facts about their projects. Read only; it runs no model."),
     'inputSchema': {'type': 'object', 'properties': {
         'query': {'type': 'string', 'description': 'what to look for, in a sentence'}}, 'required': ['query']}}
+
+
+TOOL = {
+    'description': ("List, describe or run the Hermes tools the user switched on for this harness: tools they added to "
+                    "Hermes such as image generation, vision, speech, video or MCP servers, and their connected "
+                    "accounts, read only. With no arguments: the tools switched on. With name and describe: true: "
+                    "that tool's description and arguments. With name and arguments: Hermes runs it, with the same "
+                    "rules as for its own agents."),
+    'inputSchema': {'type': 'object', 'properties': {
+        'name': {'type': 'string', 'description': 'the Hermes tool; leave it out to list the tools switched on'},
+        'describe': {'type': 'boolean', 'description': "true: give the tool's description and arguments, run nothing"},
+        'arguments': {'type': 'object', 'description': "the tool's arguments, as its description gives them"}}}}
 
 
 def serve_dir(home, harness):
@@ -73,10 +96,62 @@ def recall_tool(home):
     return {'definition': RECALL, 'run': run}
 
 
+def servable():
+    """The Hermes tools the hub can serve now, from Hermes's registry: {name: MCP definition + 'toolset'}."""
+    from tools.registry import registry
+    names = [name for name in registry.get_all_tool_names() if rules.bridgeable(name)]
+    found = {}
+    for tool in kit.definitions(names + [rules.CONNECTIONS]):
+        tool['toolset'] = (rules.CONNECTIONS if tool['name'] in switches.CONNECTION_TOOLS
+                           else rules.toolset_of(tool['name']) or '')
+        found[tool['name']] = tool
+    return found
+
+
+@contextmanager
+def refusing_approvals():
+    """Run a hub call where Hermes's approval gate can grant nothing.
+
+    Each hub call runs on a thread of its own, with none of a chat's context: no session, no platform, no gateway
+    notifier. A tool that asks for approval (a plugin rule, say) then gets Hermes's own refusal: "approval
+    required" with nobody to ask, or BLOCKED where no human is present (``tools/approval.py``). This also binds the
+    interactive flag off, so a stray ``HERMES_INTERACTIVE`` can never route the question to a terminal panel. Only the
+    user's own global choices still apply (approvals off, yolo)."""
+    token = None
+    try:
+        from tools import approval_context
+        token = approval_context.set_hermes_interactive_context(False)
+    except Exception:
+        approval_context = None
+    try:
+        yield
+    finally:
+        if token is not None:
+            try:
+                approval_context.reset_hermes_interactive_context(token)
+            except Exception:
+                pass
+
+
+def _approval_note(name, text):
+    """A refused approval, said plainly: Hermes's text says it is asking the user, but in the hub nobody is asked."""
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return text
+    error = value.get('error') if isinstance(value, dict) else None
+    if isinstance(error, str) and re.search(r'approv', error, re.I):
+        value['error'] = APPROVAL.format(name=name)
+        value['hermes_said'] = ' '.join(error.split())[:300]
+        return json.dumps(value)
+    return text
+
+
 class HubBridge(kit.Bridge):
     """The kit's Bridge with the session gate and the shared limit on calls running at once."""
 
-    def __init__(self, home, harness, slots, *, gate=True, find_process=None, serving=None, **options):
+    def __init__(self, home, harness, slots, *, gate=True, find_process=None, serving=None, switched=None,
+                 catalogue=None, **options):
         folder = serve_dir(home, harness)
         folder.mkdir(parents=True, exist_ok=True)
         super().__init__(f'hub-{harness}', [], folder, folder / CALLS, label='hermes', subject='session',
@@ -84,10 +159,27 @@ class HubBridge(kit.Bridge):
                          server_info='hermes-hub', prefix='hub-', call_prefix='hub', **options)
         self.home, self.harness, self.slots, self.gate = Path(home), harness, slots, gate
         self.serving = serving or (lambda: True)
+        self.switched = switched or (lambda: [])  # this harness's switches (switches.py)
+        self.catalogue = catalogue or (lambda: {})  # the tools the hub can serve: {name: definition + toolset}
         self.find_process = find_process or sessions.harness_process
         self.known = {}  # peer pid -> (when, harness process)
         self.known_lock = threading.Lock()
         self.finding = threading.Lock()  # one lookup at a time: a burst starts no crowd of `ps` in the gateway
+
+    def start(self):
+        """The kit's, with the hub's own instructions in the spec (hermes_tool runs tools: not only context)."""
+        command = super().start()
+        target = self.run_dir / kit.SPEC_NAME
+        try:
+            spec = json.loads(target.read_text())
+            spec['instructions'] = INSTRUCTIONS
+            spare = target.with_name(f'.{target.name}.{os.getpid()}')
+            spare.write_text(json.dumps(spec))
+            os.chmod(spare, 0o600)
+            os.replace(spare, target)
+        except (OSError, ValueError):
+            pass
+        return command
 
     def _serve(self, conn):  # the kit's, with the caller's pid
         with conn:
@@ -160,9 +252,79 @@ class HubBridge(kit.Bridge):
             self._note(request, 'busy')
             return BUSY, True
         try:
+            if request.get('name') == 'hermes_tool':
+                return self.hermes_tool(request.get('arguments') if isinstance(request.get('arguments'), dict) else {})
             return super().answer(request)
         finally:
             self.slots.release()
+
+    def hermes_tool(self, arguments):
+        """(text, failed) for one hermes_tool call: list, describe or run; one record with the tool it named."""
+        name = str(arguments.get('name') or '').strip()[:200]
+        action = 'list' if not name else 'describe' if arguments.get('describe') is True else 'run'
+        with self.lock:
+            self.count += 1
+            call_id = f'{self.call_prefix}-{self.task_id}-{self.count}'
+        started = time.time()
+        try:
+            text = self._tool_text(name, action, arguments, call_id)
+        except Exception as exc:  # the tool failed: the harness sees why
+            text = json.dumps({'error': f'{name or "hermes_tool"} failed: {type(exc).__name__}: {exc}'[:1000]})
+        text = text if isinstance(text, str) else json.dumps(text)
+        is_error = kit.failed(text)
+        line = {'kind': 'bridge', 'tool': 'hermes_tool', 'action': action, 'ok': not is_error,
+                'seconds': round(time.time() - started, 2), 'chars': len(text), 'at': round(time.time(), 3)}
+        if name:
+            line['inner'] = name[:80]
+        try:
+            with open(self.evidence, 'a') as handle:
+                handle.write(json.dumps(line) + '\n')
+        except OSError:
+            pass
+        return text, is_error
+
+    def _tool_text(self, name, action, arguments, call_id):
+        tools = self.catalogue()
+        on = [tool for tool in switches.resolve(self.switched(), tools) if tool in tools]
+        switch = f'hermes hub tools {self.harness} on'
+        if action == 'list':
+            rows = [{'name': tool, 'toolset': tools[tool].get('toolset') or '',
+                     'summary': switches.summary(tools[tool].get('description'))} for tool in on]
+            note = ("Call hermes_tool with a name and describe: true for a tool's arguments, then with the name and "
+                    "its arguments to run it." if rows else
+                    f"No Hermes tools are switched on for this harness. The user switches them on with `{switch} "
+                    "<tool>` or in Settings → Plugins → hermes-hub; do not ask them unless a Hermes tool would "
+                    "clearly help.")
+            return json.dumps({'tools': rows, 'note': note})
+        if name not in on:
+            if name in tools:
+                return json.dumps({'error': f'hermes: {name} is not switched on for this harness. The user can '
+                                            f'switch it on with `{switch} {name}`.'})
+            return json.dumps({'error': f'hermes: {name} is not a Hermes tool the hub serves. Call hermes_tool with '
+                                        'no arguments for the tools switched on.'})
+        if action == 'describe':
+            tool = tools[name]
+            return json.dumps({'name': name, 'description': tool.get('description') or '',
+                               'arguments': tool.get('inputSchema') or {'type': 'object', 'properties': {}}})
+        given = arguments.get('arguments') if isinstance(arguments.get('arguments'), dict) else {}
+        if name not in switches.CONNECTION_TOOLS and not rules.bridgeable(name):  # a stale list: the rules decide
+            return json.dumps({'error': f'hermes: {name} is never served to harnesses'})
+        with refusing_approvals():
+            if name == 'connections_search':
+                queries = given.get('queries')
+                return self.search(queries if isinstance(queries, list) else [str(queries or '')])
+            if name == 'connections_read':
+                read = str(given.get('name') or '')
+                if not rules.connector_read(read):
+                    return json.dumps({'error': f'hermes: {read or "this action"} is not a read action; connected '
+                                                "accounts are read only for the user's sessions"})
+                inner = given.get('arguments') if isinstance(given.get('arguments'), dict) else {}
+                return _approval_note(read, self.call(read, inner, call_id))
+            return _approval_note(name, self.call(name, given, call_id))
+
+
+def _unreachable(arguments):  # HubBridge.answer runs hermes_tool itself; the entry gives the kit its definition
+    return json.dumps({'error': 'hermes: hermes_tool did not run'})
 
 
 def _trim(path, keep=CALLS_KEEP):
@@ -177,24 +339,64 @@ def _trim(path, keep=CALLS_KEEP):
 class Service:
     """The hub's servers in the gateway: one per harness set up, while serving is on."""
 
-    def __init__(self, home, harnesses, *, slots=SLOTS, gate=True, find_process=None, serving=None):
+    def __init__(self, home, harnesses, *, slots=SLOTS, gate=True, find_process=None, serving=None, switched=None,
+                 find_tools=None, delay=CATALOGUE_DELAY, **options):
         self.home, self.harnesses = Path(home), list(harnesses)
+        self.options = options  # for each HubBridge (the kit's call and search, in tests)
         self.slots = threading.BoundedSemaphore(slots)
         self.gate, self.find_process, self.serving = gate, find_process, serving
+        self.switched = switched or (lambda harness: [])  # harness -> its switches
+        self.find_tools = find_tools or servable
+        self.delay = delay
+        self.found, self.found_at = {}, 0.0
+        self.found_lock = threading.Lock()
         self.bridges = {}
+        self.timer = None
+
+    def tools(self, fresh=False):
+        """The tools the hub can serve (from Hermes's registry, reused for a minute); each new list is recorded in
+        ``serve/catalogue.json`` for ``hermes hub tools``."""
+        with self.found_lock:
+            if fresh or time.time() - self.found_at >= CATALOGUE_SECONDS:
+                try:
+                    found = self.find_tools()
+                except Exception:
+                    found = None
+                if isinstance(found, dict):
+                    if set(found) != set(self.found) or not self.found_at:
+                        switches.write_catalogue(self.home, found.values())
+                    self.found = found
+                self.found_at = time.time()
+            return self.found
+
+    def _first_list(self):
+        try:
+            self.tools(fresh=True)
+        except Exception:
+            pass
 
     def start(self):
         for harness in self.harnesses:
             if harness in self.bridges:
                 continue
             bridge = HubBridge(self.home, harness, self.slots, gate=self.gate, find_process=self.find_process,
-                               serving=self.serving, local={'hermes_recall': recall_tool(self.home)})
+                               serving=self.serving, switched=lambda harness=harness: self.switched(harness),
+                               catalogue=self.tools, **self.options,
+                               local={'hermes_recall': recall_tool(self.home),
+                                      'hermes_tool': {'definition': TOOL, 'run': _unreachable}})
             _trim(bridge.evidence)
             bridge.start()
             self.bridges[harness] = bridge
+        if self.delay is not None and self.timer is None:
+            self.timer = threading.Timer(self.delay, self._first_list)
+            self.timer.daemon = True
+            self.timer.start()
         return self
 
     def stop(self):
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
         for bridge in self.bridges.values():
             bridge.stop()
         self.bridges = {}

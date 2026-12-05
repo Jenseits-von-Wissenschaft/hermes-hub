@@ -2,6 +2,23 @@
 
 Installed in the author's Hermes: **0.3.0** (Dec 4), set up in ask mode for Codex CLI, Claude Code and Antigravity.
 
+## 0.4.0 (2026-12-04): the Hermes tools you switch on, per harness (HB3, slice 2)
+
+- **`hermes_tool`**, the second tool of the `hermes` MCP server. With no arguments it lists the Hermes tools
+  switched on for the harness; with a name and `describe` it gives that tool's description and arguments; with a
+  name and arguments Hermes runs it. Schemas come on demand, so a session lists two tools, not thirty.
+- **Switches per harness**, all empty at first: `hermes hub tools <harness> on|off <name> ...`, or Settings →
+  Plugins → hermes-hub. A name is a tool, a toolset or `connections` (connected accounts, read only). They are read
+  on each call, so no restart is needed.
+- **Only what the kit's rules allow.** The gateway lists the tools it can serve in `serve/catalogue.json`, and
+  `hermes hub tools` shows them. Shell, files, code, subagents, memory writes, skills, scheduled jobs, the browser,
+  desktop control and anything that sends are never served, even if switched on.
+- **No approvals.** Hermes runs each call through its own dispatch and hooks. A call that asks for approval gets
+  Hermes's own refusal (nobody can answer in a hub thread), and the hub says so plainly. A probe with Hermes's
+  approval code refused in 0.3 s with the gateway's ask flag, and at once without it.
+- **Records.** A `hermes_tool` call's line names the action and the tool, never its arguments or answer.
+- **The activation text** now names both tools.
+
 ## 0.3.0 (2026-12-04): the hub's tools, for the sessions you turned on (HB3, slice 1)
 
 - **The `hermes` MCP server in each harness.** Setup adds it next to the hooks:

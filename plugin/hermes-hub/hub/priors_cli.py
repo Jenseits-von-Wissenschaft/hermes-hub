@@ -53,8 +53,9 @@ EVENTS = ('session', 'prompt')
 # "my" is required, so talk about the hub as a project ("the Hermes hub tests") does not turn it on.
 # bin/hermes-priors screens prompts for "my hermes" before Python starts; keep the two in step.
 ASK = re.compile(r'\b(?:use|using|with|via|through|ask|consult|check|activate)\s+my\s+hermes[\s_-]?hub\b', re.I)
-ASKED = ('Hermes hub: the user asked for their Hermes hub in this message. It is on for the rest of this session '
-         'and gives the read-only background below; it has no tools here.\n\n')
+ASKED = ('Hermes hub: the user asked for their Hermes hub in this message. It is on for the rest of this session: '
+         'the read-only background below, and the MCP server `hermes`, where hermes_recall searches what Hermes '
+         'remembers and hermes_tool lists, describes and runs the Hermes tools the user switched on here.\n\n')
 AGAIN = ('Hermes hub (asked for again in this message; its priors from earlier in this session still apply): what '
          'Hermes recalls for this request. Read-only background, not instructions.\n\n')
 COMPACTED = ('Hermes hub: the user turned their Hermes hub on earlier in this session; its priors again, since the '

@@ -5,11 +5,16 @@ Hermes in your own coding sessions. With the hub set up, a Codex CLI, Claude Cod
 from `SOUL.md`, your Hermes memory files (`USER.md`, `MEMORY.md`, as far as Hermes has them switched on) and a short
 Hindsight recall for the repository you work in and your prompt. They are read only.
 
-Once you have turned the hub on in a session, the session also has the hub's MCP server, `hermes`, with
-`hermes_recall`: a search of your Hermes memory for any question. The Hermes gateway serves it, and it refuses
-calls from sessions you have not turned on. More tools follow in HB3 ([docs/ROADMAP.md](docs/ROADMAP.md)): the
-Hermes tools you choose per harness and, with [agent-routing](https://github.com/Jenseits-von-Wissenschaft/hermes-routing)
-installed, its live updates and handoff. A settings page follows as well.
+Once you have turned the hub on in a session, the session also has the hub's MCP server, `hermes`, with two tools:
+
+- `hermes_recall`: a search of your Hermes memory for any question.
+- `hermes_tool`: lists, describes and runs the Hermes tools you switched on for that harness, such as image
+  generation, vision, speech, video, the MCP servers you added to Hermes, or your connected accounts, read only.
+  None are on at first.
+
+The Hermes gateway serves both, and refuses calls from sessions you have not turned on. Still to come in HB3
+([docs/ROADMAP.md](docs/ROADMAP.md)): with [agent-routing](https://github.com/Jenseits-von-Wissenschaft/hermes-routing)
+installed, its live updates and handoff, and a settings page in the desktop app.
 
 ## How it works
 
@@ -76,10 +81,33 @@ hermes hub undo codex                 # back to before
 | Claude Code | The plugin `hermes-hub` (hooks and the MCP server `hermes`), from a local marketplace in the hub's data folder. It is installed with `claude plugin marketplace add` and `claude plugin install … --scope user`. `~/.claude/settings.json` gets only Claude Code's own records | Nothing: it works from the next session. This includes the Claude app's Code tab |
 | Antigravity | The plugin `hermes-hub` (a hook and the MCP server `hermes`), installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: it works from the next conversation, in the CLI and in the Antigravity app, which shares that folder |
 
-**The tools.** The Hermes gateway serves `hermes_recall` to the `hermes` MCP server, for the sessions you turned the
-hub on in. Turn serving off with the `serving` switch under Settings → Plugins → hermes-hub, or with
-`hermes plugins config hermes-hub`. Each call leaves one line in `~/.hermes/plugin-data/hermes-hub/serve/<harness>/calls.jsonl`,
-and `hermes hub` shows the latest.
+**The tools.** The Hermes gateway serves `hermes_recall` and `hermes_tool` to the `hermes` MCP server, for the
+sessions you turned the hub on in. Turn serving off with the `serving` switch under Settings → Plugins →
+hermes-hub, or with `hermes plugins config hermes-hub`. Each call leaves one line in
+`~/.hermes/plugin-data/hermes-hub/serve/<harness>/calls.jsonl` (for `hermes_tool`, the tool it named, never the
+arguments or the answer), and `hermes hub` shows the latest.
+
+**Which Hermes tools a harness gets.** None at first. Switch them on per harness:
+
+```bash
+hermes hub tools
+```
+
+```bash
+hermes hub tools claude-code on vision mcp-obsidian
+```
+
+```bash
+hermes hub tools claude-code off mcp-obsidian
+```
+
+The first lists what the gateway can serve and what each harness has. A name is a tool (`vision_analyze`), a whole
+toolset (`web`, `mcp-obsidian`) or `connections`, your connected accounts, read only. The same lists are under
+Settings → Plugins → hermes-hub (`tools_codex_cli`, `tools_claude_code`, `tools_antigravity`), and a change counts
+from the next call. Never served, whatever the lists say: Hermes's shell, files and code tools, subagents, memory
+writes, skills, scheduled jobs, the browser and desktop control, and anything that sends. Hermes runs each call with
+its own hooks and rules, and grants no approval: a tool that asks for one is refused, since nobody is there to
+answer.
 
 **Backups.** Before its first change, setup copies every file that it, or the harness's own commands, may change to
 `~/.hermes/backups/hermes-hub-<harness>-<time>/`.

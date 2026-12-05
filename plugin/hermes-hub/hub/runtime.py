@@ -4,7 +4,8 @@ Hermes has no gateway-start hook for plugins, so ``start`` runs from ``register`
 process (``gateway.run`` loaded, as Hermes itself tells), never in a Kanban worker, the CLI or ``hermes chat``.
 It serves every harness the hub knows, set up or not, so a harness set up later needs no restart. The plugin's
 ``serving`` setting (Settings → Plugins, or ``hermes plugins config hermes-hub``) is read on each call: off, calls
-are refused at once. Whatever goes wrong here is logged and never stops the gateway or the plugin.
+are refused at once. The switches that say which Hermes tools each harness gets (``tools_<harness>``,
+``switches.py``) are read on each call too. Whatever goes wrong here is logged and never stops the gateway or the plugin.
 """
 import json
 import logging
@@ -14,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import harnesses, serve
+from . import harnesses, serve, switches
 from .harness_kit import context
 from .harness_kit import server as kit
 
@@ -75,7 +76,12 @@ def start(ctx, home=None, *, environ=None, modules=None):
                 return ctx.get_config('serving', True) is not False
             except Exception:
                 return True
-        service = serve.Service(home, harnesses.HARNESSES, serving=serving).start()
+        def switched(harness):
+            try:
+                return switches.clean(ctx.get_config(switches.key(harness), []))
+            except Exception:
+                return []
+        service = serve.Service(home, harnesses.HARNESSES, serving=serving, switched=switched).start()
         ctx.on_unload(service.stop)
         status_path(home).write_text(json.dumps({'pid': os.getpid(), 'at': round(time.time(), 3),
                                                  'harnesses': list(service.bridges)}))

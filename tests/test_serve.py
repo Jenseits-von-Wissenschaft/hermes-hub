@@ -10,7 +10,7 @@ PROCESS = {'pid': 4242, 'started': 'Fri Dec  4 20:00:00 2026'}
 
 def _service(home, **options):
     return serve.Service(home, ['claude-code', 'antigravity'], find_process=lambda harness, pid: PROCESS,
-                         **options).start()
+                         delay=None, **options).start()
 
 
 def _ask(service, harness, name='hermes_recall', arguments=None, meta=None):
@@ -31,7 +31,8 @@ def test_a_session_that_is_not_on_is_refused_and_one_that_is_gets_recall(home):
                  (serve.serve_dir(home, 'claude-code') / serve.CALLS).read_text().splitlines()]
         assert [c.get('refused') for c in calls] == ['off-session', None] and 'release' not in json.dumps(calls)
         spec = proxy.read_spec(service.spec_path('claude-code'))
-        assert [t['name'] for t in spec['tools']] == ['hermes_recall']
+        assert [t['name'] for t in spec['tools']] == ['hermes_recall', 'hermes_tool']
+        assert spec['instructions'] == serve.INSTRUCTIONS
     finally:
         service.stop()
 
