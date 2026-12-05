@@ -3,7 +3,7 @@
 Installed in the author's Hermes: **0.6.0** (Dec 4, with routing 1.26.0), set up in ask mode for Codex CLI, Claude Code and
 Antigravity. No Hermes tools are switched on.
 
-## 0.7.0 (2026-12-04): Off, When I ask or Always, per harness (HB3, slice 4, part 1)
+## 0.7.0 (2026-12-04): Off, When I ask or Always per harness, and the Hub page (HB3, slice 4)
 
 - **One choice per harness** (the user's design, Dec 4): `off`, `ask` (the default) or `always`, set with
   `hermes hub use <harness> off|ask|always` or under Settings → Plugins → hermes-hub (a dropdown per harness:
@@ -22,7 +22,15 @@ Antigravity. No Hermes tools are switched on.
   then its old hooks still follow Off and When I ask.
 - `setup --mode` sets the choice (and the setting); `hermes hub` shows each harness's choice. The setup check runs
   the hook with `--check`, whatever the choice.
-- Still to come in slice 4: the desktop Hub page.
+- **The Hub page** in the desktop app (Settings → Hermes hub, `desktop/plugin.js`): each harness with the
+  segmented control Off · When I ask · Always, which writes `use_<harness>` at once; "Hermes tools: N on" opens the
+  harness's tool switches (toolsets, single tools, connected accounts); the master switch (`serving`) pauses every
+  harness without changing their choices; what a session gets (sizes, never the text); the last 8 calls. Warnings
+  name the terminal command when a harness's hooks predate 0.7.0, when no Codex hook has run since setup, or when
+  the hub's entry is missing. Setup and undo stay in the terminal, and the page says which command.
+- **`/hub` and `/hub json`**, a slash command: the page reads `/hub json` through the app's `slash.exec`, as
+  routing's page reads `/routing json`; `/hub` gives each harness's choice in a few lines.
+- The installer backs up and refreshes the desktop app's copy of the page, and its rollback now replaces folders.
 
 ## 0.6.0 (2026-12-04): hand work to routing from a session (HB3, slice 3)
 

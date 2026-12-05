@@ -17,8 +17,13 @@ Once you have turned the hub on in a session, the session also has the hub's MCP
   session last looked. A session can also propose work for routing (a handoff). Only you start it, by typing
   `/routing handoff <id>` in a Hermes chat, which runs it as `/routing start` would.
 
-The Hermes gateway serves all three, and refuses calls from sessions you have not turned on. Still to come in HB3
-([docs/ROADMAP.md](docs/ROADMAP.md)): a settings page in the desktop app.
+The Hermes gateway serves all three, and refuses calls from sessions you have not turned on.
+
+**The Hub page** in the desktop app (Settings → Hermes hub) shows each harness with one choice, **Off · When I ask ·
+Always**, which applies at once, its Hermes tools behind "Hermes tools: N on", the master switch, what a session gets,
+and the recent calls. It reads the hub through `/hub json` in a chat, so it needs one open; `/hub` alone says the same
+in a few lines. Setting a harness up and taking the hub out stay in the terminal (`hermes hub setup` / `undo`), since
+both change the harness's own files.
 
 ## How it works
 
@@ -39,7 +44,8 @@ hermes hub use                        # each harness's choice
 hermes hub use claude-code always     # or off, or ask
 ```
 
-The same choice is under Settings → Plugins → hermes-hub ("Claude Code uses the hub"). Under When I ask and Always,
+The same choice is on the Hub page, and as a dropdown under Settings → Hermes hub → Agent settings ("Claude Code
+uses the hub"). Under When I ask and Always,
 **"stop using my Hermes hub"** (or "don't use", "turn off", "without my Hermes hub") turns the hub off for the rest of
 that session, until you ask for it again.
 

@@ -10,6 +10,8 @@ Dry run by default: prints every step. Nothing changes without --apply.
 What --apply does:
 1. Back up an installed hermes-hub and config.yaml to <home>/backups/hermes-hub-<time>/ (with a manifest).
 2. Replace <home>/plugins/hermes-hub with this repository's plugin, and enable it.
+3. Refresh the desktop app's copy of the Hub page (<home>/desktop-plugins/hermes-hub/plugin.js) when the app has made
+   one; the app reloads it. Otherwise the app copies plugin/desktop itself.
 It never touches a harness's config: `hermes hub setup <harness>` does that, one harness at a time, with its own
 backups. Harness hooks already set up run <home>/plugins/hermes-hub/bin/hermes-priors, so they pick up the new copy.
 """
@@ -46,7 +48,8 @@ def install(args):
         raise SystemExit(f'{home} is not a Hermes home (no config.yaml)')
     backup = home / 'backups' / f"{NAME}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
     target = home / 'plugins' / NAME
-    saved = [p for p in (Path('plugins') / NAME, Path('config.yaml')) if (home / p).exists()]
+    saved = [p for p in (Path('plugins') / NAME, Path('desktop-plugins') / NAME, Path('config.yaml'))
+             if (home / p).exists()]
 
     def back_up():
         for relative in saved:
@@ -66,6 +69,10 @@ def install(args):
     step(args.apply, f"back up {', '.join(map(str, saved))} → {backup}", back_up)
     step(args.apply, f'install plugin → {target}', copy)
     step(args.apply, 'enable it in your profile', lambda: hermes(home, 'plugins', 'enable', NAME))
+    desktop_copy = home / 'desktop-plugins' / NAME
+    if (desktop_copy / '.hermes-package.json').exists():  # the desktop app's copy of the plugin's desktop half
+        step(args.apply, f"refresh the desktop app's copy {desktop_copy / 'plugin.js'} (the app reloads a saved plugin.js)",
+             lambda: shutil.copy2(PLUGIN / 'desktop' / 'plugin.js', desktop_copy / 'plugin.js'))
     print('\nAfterwards, yourself: `hermes hub` shows the status; `hermes hub setup <harness> --dry-run` shows what '
           'setup would change in that harness.')
     if not args.apply:
@@ -87,7 +94,9 @@ def rollback(args):
             shutil.rmtree(target)
         for relative in manifest['paths']:
             source, destination = backup / relative, home / relative
-            if destination.exists() and destination.is_file():
+            if destination.is_dir() and not destination.is_symlink():
+                shutil.rmtree(destination)
+            elif destination.exists() or destination.is_symlink():
                 destination.unlink()
             shutil.copytree(source, destination, symlinks=True) if source.is_dir() else shutil.copy2(source, destination)
     step(args.apply, f"restore {', '.join(manifest['paths']) or 'nothing'}"

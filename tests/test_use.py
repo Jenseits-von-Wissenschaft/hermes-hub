@@ -4,13 +4,22 @@ import io
 import json
 from types import SimpleNamespace
 
+import os
+
 import pytest
 
-from conftest import PLUGIN
+from conftest import BIN, PLUGIN
 from hermes_hub_plugin.hub import harnesses, priors_cli, runtime, serve, sessions, use
 from hermes_hub_plugin.hub.harness_kit import proxy
 
 PROCESS = {'pid': 4242, 'started': 'Fri Dec  4 20:00:00 2026'}
+
+
+@pytest.fixture
+def places(home, tmp_path):
+    user = tmp_path / 'user'
+    user.mkdir()
+    return harnesses.Places(home, environ={'HOME': str(user), 'PATH': f"{BIN}:{os.environ['PATH']}"}, plugin_dir=PLUGIN)
 
 
 def _none(query, **options):
@@ -134,3 +143,28 @@ def test_the_manifest_offers_the_three_choices_per_harness():
     for harness in harnesses.HARNESSES:
         entry = schema[use.key(harness)]
         assert entry['type'] == 'str' and entry['choices'] == list(use.CHOICES) and entry['default'] == 'ask'
+
+
+def test_hub_json_gives_the_page_what_it_shows_and_hub_says_it_in_text(places):
+    from hermes_hub_plugin.hub import page
+    store = {'tools_claude_code': ['web'], 'serving': True}
+    ctx = SimpleNamespace(get_config=lambda key, default=None: store.get(key, default))
+    harnesses.setup(places, 'claude-code', 'always')
+    sessions.turn_on(places.home, 'claude-code:x', harness='claude-code', cwd='/')
+    sessions.turn_off(places.home, 'claude-code:y', harness='claude-code', cwd='/')
+    found = json.loads(page.command(lambda: places, ctx)('json'))
+    rows = {row['harness']: row for row in found['harnesses']}
+    assert [c['value'] for c in found['choices']] == list(use.CHOICES) and found['serving'] is True
+    claude = rows['claude-code']
+    assert claude['set_up'] and claude['choice'] == 'always' and claude['hooks_current'] is True
+    assert claude['tools'] == ['web'] and claude['sessions_on'] == 1 and not rows['codex-cli']['set_up']
+    assert found['catalogue'] is None and set(found['priors']) == {'style_chars', 'memory_chars', 'memory_files', 'recall'}
+    text = page.command(lambda: places, ctx)('')
+    assert 'Claude Code: Always' in text and 'Hermes tools on: web' in text and 'Codex CLI: not set up' in text
+
+
+def test_the_page_ships_beside_the_plugin():
+    script = (PLUGIN / 'desktop' / 'plugin.js').read_text()
+    assert "'/hub json'" in script and "action: 'settings', key: ID" in script and 'registerSettingsPage' in script
+    for prefix in ('use', 'tools'):
+        assert f"settingKey('{prefix}', row.harness)" in script

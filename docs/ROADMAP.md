@@ -6,9 +6,10 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-04)
 
-- **Slice 4 part 1 built (0.7.0).** Off, When I ask or Always per harness (`hermes hub use`, a dropdown under
-  Settings → Plugins), applied at once; hooks with no mode; "stop using my Hermes hub" for one session. The desktop
-  Hub page with the segmented control is part 2. See "Slice 4 design" below.
+- **Slice 4 built (0.7.0).** Off, When I ask or Always per harness, applied at once (the Hub page's segmented
+  control, `hermes hub use`, or the dropdown in Agent settings); hooks with no mode; "stop using my Hermes hub" for one
+  session. Not installed yet: it needs the user's word, and each harness needs `hermes hub setup` once more (and Codex
+  one more trust in `/hooks`). See "Slice 4 design" below.
 - **HB3 slice 3 (0.6.0 with routing 1.26.0).** `hermes_routing` shows routed work (status, updates) and proposes
   handoffs, all through routing's `routing_workflow`. A handoff starts only with the user's typed
   `/routing handoff <id>`, which runs as `/routing start` (the user's choice). Steering is not started (below).
@@ -405,7 +406,13 @@ Say "use my Hermes hub" in a session to bring Hermes in.
 - The server refuses every call from a harness set to Off ("off-harness" in `calls.jsonl`), before the session gate.
 - `sessions.json` marks a session the user stopped (`stopped`); it is not on for the server, and Always does not
   turn it back on after a compaction. Asking again turns it on.
-- 77 tests (9 new in `tests/test_use.py`).
+- The Hub page (`desktop/plugin.js`), as designed above, reads `/hub json` (`page.py`) through `slash.exec` and
+  writes `use_<harness>`, `tools_<harness>` and `serving` through `plugins.manage`. Rendered in jsdom with the
+  desktop app's own React 19 against `/hub json` built from the user's real home (read only): the three rows, the
+  warnings for hooks from 0.6.0 and for Codex, the recent calls; Always, a tool box and the master switch each wrote
+  the one setting they should. The render caught duplicate keys (a toolset named like its only tool, and connections
+  twice), fixed before commit. Not yet seen in the app itself.
+- 79 tests (11 new in `tests/test_use.py`).
 
 ## On request (0.2.0, 2026-12-04)
 
