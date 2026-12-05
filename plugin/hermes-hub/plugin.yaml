@@ -1,7 +1,7 @@
 manifest_version: 2
 name: hermes-hub
 version: 0.4.0
-description: Hermes in your own coding sessions, on request. Say "use my Hermes hub" in Codex CLI, Claude Code or Antigravity, and the session gets your Hermes priors (working style, memory, a Hindsight recall) and the hub's tools: a Hindsight search, and the Hermes tools you switch on per harness.
+description: Hermes in your own coding sessions, on request. Say "use my Hermes hub" in Codex CLI, Claude Code or Antigravity, and the session gets your Hermes priors (working style, memory, a Hindsight recall) and the hub's tools (a Hindsight search, and the Hermes tools you switch on per harness).
 requires_hermes: ">=0.23.0"
 tags: [harness, codex, claude-code, antigravity, memory, mcp]
 provides_tools: []

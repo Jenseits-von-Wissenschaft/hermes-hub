@@ -139,3 +139,14 @@ def test_the_catalogue_and_the_tools_command(served, home):
     text = cli.tools_text(places, ctx)
     assert 'Claude Code (claude-code): connections' in text and 'vision_analyze: Look at an image' in text
     assert cli.switch_tools(places, ctx, 'zed', 'on', ['web'])[0] == 2
+
+
+def test_the_manifest_parses_and_declares_the_switches():
+    yaml = pytest.importorskip('yaml')
+    from conftest import PLUGIN
+    manifest = yaml.safe_load((PLUGIN / 'plugin.yaml').read_text())
+    from hermes_hub_plugin.hub import VERSION
+    assert manifest['version'] == VERSION
+    schema = manifest['config_schema']
+    for harness in harnesses.HARNESSES:
+        assert schema[switches.key(harness)]['type'] == 'list' and schema[switches.key(harness)]['default'] == []
