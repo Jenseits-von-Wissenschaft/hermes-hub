@@ -10,7 +10,7 @@ Two modes, as ``hermes hub setup <harness> --mode`` sets the hooks up:
 - **ask** (from 0.2.0): nothing happens until the user asks for their hub in a prompt ("use my Hermes hub", see
   ``ASK``). The prompt hook (``--event prompt``: Codex CLI and Claude Code ``UserPromptSubmit``, Antigravity
   ``PreInvocation`` on a turn's first model call) then gives the priors, recalled for that prompt, and the hub is on
-  for the rest of that session (``sessions.json``). Asked again in the same session, it gives a recall for the new
+  for the rest of that session (``sessions.py``: ``sessions.json``). Asked again in the same session, it gives a recall for the new
   prompt only. A session the user turned it on in gets the priors again after its context is compacted (the
   session-start hook, ``--mode ask``, matcher ``compact``); every other session gets nothing.
 
@@ -35,9 +35,11 @@ import time
 from pathlib import Path
 
 try:
+    from . import sessions
     from .harness_kit import context, places, priors, redact
 except ImportError:  # run as a script (bin/hermes-priors, isolated mode): the kit sits beside this file
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import sessions
     from harness_kit import context, places, priors, redact
 
 LOG_NAME = 'priors.jsonl'
@@ -51,9 +53,6 @@ EVENTS = ('session', 'prompt')
 # "my" is required, so talk about the hub as a project ("the Hermes hub tests") does not turn it on.
 # bin/hermes-priors screens prompts for "my hermes" before Python starts; keep the two in step.
 ASK = re.compile(r'\b(?:use|using|with|via|through|ask|consult|check|activate)\s+my\s+hermes[\s_-]?hub\b', re.I)
-SESSIONS_NAME = 'sessions.json'  # the sessions the user turned the hub on in
-SESSIONS_KEEP = 300
-SESSIONS_DAYS = 30
 ASKED = ('Hermes hub: the user asked for their Hermes hub in this message. It is on for the rest of this session '
          'and gives the read-only background below; it has no tools here.\n\n')
 AGAIN = ('Hermes hub (asked for again in this message; its priors from earlier in this session still apply): what '
@@ -111,49 +110,6 @@ def asked(text):
     return bool(ASK.search(' '.join(str(text or '').split())))
 
 
-# --- the sessions the hub is on in (ask mode) ---------------------------------------------------------------------
-
-def sessions_path(home):
-    return Path(home) / DATA / SESSIONS_NAME
-
-
-def session_key(harness, payload):
-    """The harness's own id of the session: Codex CLI and Claude Code ``session_id``, Antigravity ``conversationId``."""
-    value = payload.get('conversationId') if harness == 'antigravity' else payload.get('session_id')
-    return f'{harness}:{str(value)[:120]}' if value else None
-
-
-def _sessions(home):
-    try:
-        value = json.loads(sessions_path(home).read_text())
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def is_on(home, key):
-    return bool(key) and isinstance(_sessions(home).get(key), dict)
-
-
-def turn_on(home, key, *, harness, cwd, now=None):
-    """Record that the user turned the hub on in this session (the newest ``SESSIONS_KEEP``, ``SESSIONS_DAYS``)."""
-    if not key:
-        return
-    now = now or time.time()
-    found = {k: v for k, v in _sessions(home).items()
-             if isinstance(v, dict) and now - float(v.get('at') or 0) < SESSIONS_DAYS * 86400}
-    found[key] = {'at': round(now, 3), 'harness': harness, 'cwd': str(cwd)[:300]}
-    kept = dict(sorted(found.items(), key=lambda item: item[1]['at'])[-SESSIONS_KEEP:])
-    path = sessions_path(home)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        spare = path.with_name(f'.{path.name}.{os.getpid()}')
-        spare.write_text(json.dumps(kept))
-        os.replace(spare, path)
-    except OSError:
-        pass
-
-
 # --- what the hooks print -----------------------------------------------------------------------------------------
 
 def _cwd(payload):
@@ -191,7 +147,7 @@ def session(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=Non
         line['source'] = str(payload['source'])[:20]
     lead = ''
     if mode == 'ask':
-        if environ.get(places.ROUTED_STEP_ENV) or not is_on(home, session_key(harness, payload)):
+        if environ.get(places.ROUTED_STEP_ENV) or not sessions.is_on(home, sessions.key(harness, payload)):
             return None, None
         line['mode'], lead = 'ask', COMPACTED
     if environ.get(places.ROUTED_STEP_ENV):
@@ -228,13 +184,13 @@ def prompt(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=None
         return None, None
     started = time.time()
     line = {'at': round(started, 3), 'harness': harness, 'event': 'prompt'}
-    key, cwd = session_key(harness, payload), _cwd(payload)
+    key, cwd = sessions.key(harness, payload), _cwd(payload)
     focus = priors.focus_for(cwd, text)
     event = places.PROMPT_EVENTS[harness]
-    if not is_on(home, key):
+    if not sessions.is_on(home, key):
         block = _priors(harness, home, focus=focus, seconds=seconds, limit=limit, recaller=recaller, line=line,
                         started=started, lead=ASKED)
-        turn_on(home, key, harness=harness, cwd=cwd)
+        sessions.turn_on(home, key, harness=harness, cwd=cwd, process=sessions.harness_process(harness))
         line['turned_on'] = True
         if not block:
             line['skipped'] = 'no priors to give: no SOUL.md, memory files or recall'

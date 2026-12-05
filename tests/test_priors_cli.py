@@ -5,7 +5,7 @@ import os
 import subprocess
 
 from conftest import PLUGIN, make_home
-from hermes_hub_plugin.hub import priors_cli
+from hermes_hub_plugin.hub import priors_cli, sessions
 
 
 def _recaller(seen):
@@ -99,13 +99,13 @@ def test_asking_turns_the_hub_on_for_the_session_then_recalls_for_each_new_ask(h
     payload = {'session_id': 's1', 'cwd': '/tmp/proj', 'prompt': 'use my Hermes hub to plan the release'}
     assert priors_cli.prompt('claude-code', dict(payload, prompt='plan the release'), home=home, environ={}) == \
         (None, None)  # not asked: nothing, and nothing to log
-    assert not priors_cli.is_on(home, 'claude-code:s1')
+    assert not sessions.is_on(home, 'claude-code:s1')
     output, line = priors_cli.prompt('claude-code', payload, home=home, recaller=_recaller(seen), environ={})
     text = output['hookSpecificOutput']['additionalContext']
     assert output['hookSpecificOutput']['hookEventName'] == 'UserPromptSubmit'
     assert text.startswith(priors_cli.ASKED) and 'Prefer short answers' in text and line['turned_on']
     assert seen[0][0] == 'work in the folder proj; use my Hermes hub to plan the release'
-    assert priors_cli.is_on(home, 'claude-code:s1') and not priors_cli.is_on(home, 'codex-cli:s1')
+    assert sessions.is_on(home, 'claude-code:s1') and not sessions.is_on(home, 'codex-cli:s1')
     output, line = priors_cli.prompt('claude-code', dict(payload, prompt='use my Hermes hub: what about CI?'),
                                      home=home, recaller=_recaller(seen), environ={})
     text = output['hookSpecificOutput']['additionalContext']
@@ -120,13 +120,13 @@ def test_antigravity_answers_on_a_turns_first_model_call_only(home):
     output, line = priors_cli.prompt('antigravity', dict(payload, invocationNum=0), home=home,
                                      recaller=_recaller([]), environ={})
     assert output['injectSteps'][0]['systemMessage']['systemMessage'].startswith(priors_cli.ASKED)
-    assert priors_cli.is_on(home, 'antigravity:c1') and line['event'] == 'prompt'
+    assert sessions.is_on(home, 'antigravity:c1') and line['event'] == 'prompt'
 
 
 def test_in_ask_mode_only_sessions_the_hub_is_on_in_get_the_priors_after_a_compaction(home):
     payload = {'session_id': 's2', 'cwd': '/tmp', 'source': 'compact'}
     assert priors_cli.session('codex-cli', payload, home=home, environ={}, mode='ask') == (None, None)
-    priors_cli.turn_on(home, 'codex-cli:s2', harness='codex-cli', cwd='/tmp')
+    sessions.turn_on(home, 'codex-cli:s2', harness='codex-cli', cwd='/tmp')
     output, line = priors_cli.session('codex-cli', payload, home=home, environ={}, mode='ask')
     assert output['hookSpecificOutput']['additionalContext'].startswith(priors_cli.COMPACTED) and line['mode'] == 'ask'
     assert priors_cli.session('codex-cli', payload, home=home, environ={'HERMES_ROUTED_STEP': 't'}, mode='ask') == \
@@ -136,12 +136,12 @@ def test_in_ask_mode_only_sessions_the_hub_is_on_in_get_the_priors_after_a_compa
 
 
 def test_the_session_record_keeps_the_newest(home, monkeypatch):
-    monkeypatch.setattr(priors_cli, 'SESSIONS_KEEP', 2)
+    monkeypatch.setattr(sessions, 'KEEP', 2)
     for number, at in enumerate((100.0, 300.0, 200.0)):
-        priors_cli.turn_on(home, f'claude-code:s{number}', harness='claude-code', cwd='/', now=at)
-    assert set(json.loads(priors_cli.sessions_path(home).read_text())) == {'claude-code:s1', 'claude-code:s2'}
-    priors_cli.turn_on(home, 'claude-code:new', harness='claude-code', cwd='/', now=300.0 + 31 * 86400)
-    assert set(json.loads(priors_cli.sessions_path(home).read_text())) == {'claude-code:new'}
+        sessions.turn_on(home, f'claude-code:s{number}', harness='claude-code', cwd='/', now=at)
+    assert set(json.loads(sessions.path(home).read_text())) == {'claude-code:s1', 'claude-code:s2'}
+    sessions.turn_on(home, 'claude-code:new', harness='claude-code', cwd='/', now=300.0 + 31 * 86400)
+    assert set(json.loads(sessions.path(home).read_text())) == {'claude-code:new'}
 
 
 def _launch(arguments, payload, home, tmp_path):
@@ -163,3 +163,24 @@ def test_the_launcher_screens_prompts_and_antigravity_always_gets_json(home, tmp
                    home, tmp_path)
     assert json.loads(done.stdout)['hookSpecificOutput']['hookEventName'] == 'UserPromptSubmit'
     assert [r.get('turned_on') for r in priors_cli.recent(home)] == [True]  # the screened prompts left no line
+
+
+def test_the_harness_process_is_the_nearest_ancestor_named_like_the_harness(monkeypatch):
+    table = {40: (30, 'Fri Dec  4 20:00:00 2026', 'sh'), 30: (20, 'Fri Dec  4 19:59:00 2026', 'claude'),
+             20: (1, 'Fri Dec  4 08:00:00 2026', 'zsh')}
+    monkeypatch.setattr(sessions, 'process_of', lambda pid: table.get(pid))
+    assert sessions.harness_process('claude-code', 40) == {'pid': 30, 'started': 'Fri Dec  4 19:59:00 2026'}
+    assert sessions.harness_process('codex-cli', 40) is None
+
+
+def test_process_of_reads_this_process():
+    parent, started, name = sessions.process_of(os.getpid())
+    assert parent == os.getppid() and len(started.split()) == 5 and name
+
+
+def test_a_session_is_on_for_its_harness_process_only(home):
+    process = {'pid': 30, 'started': 'Fri Dec  4 19:59:00 2026'}
+    sessions.turn_on(home, 'claude-code:s9', harness='claude-code', cwd='/', process=process)
+    assert sessions.on_for_process(home, 'claude-code', dict(process))
+    assert not sessions.on_for_process(home, 'claude-code', dict(process, started='Sat Dec  5 01:00:00 2026'))
+    assert not sessions.on_for_process(home, 'codex-cli', process) and not sessions.on_for_process(home, 'x', None)
