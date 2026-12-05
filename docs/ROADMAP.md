@@ -6,6 +6,8 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-04)
 
+- **HB3 slice 3 started (0.5.0).** `hermes_routing` shows routed work (status, updates) through routing's
+  `routing_workflow` status. The handoff waits for the user's choice of how it is approved (below, "HB3 slice 3").
 - **HB3 slice 2 (0.4.0, installed Dec 4).** `hermes_tool` lists, describes and runs the Hermes tools switched on
   per harness (`hermes hub tools`, or Settings → Plugins), all off at first. Results are under "HB3 slice 2" below.
   Slices 3 (`hermes_routing`) and 4 (the desktop page) follow.
@@ -254,6 +256,26 @@ mcp__hindsight__list_mental_models`, switched off again afterwards.
 The first install of 0.4.0 failed to load: an unquoted colon in `plugin.yaml`'s description, so the gateway skipped
 the plugin (the priors hooks, which run the plugin's scripts directly, kept working). A test now parses the
 manifest.
+
+## HB3 slice 3 (started 2026-12-04)
+
+### Built (0.5.0)
+
+`hermes_routing` with `status` and `updates`, read only. The hub asks routing's `routing_workflow` for `status`
+through Hermes's dispatch, with no session, and shapes the answer (`routing_view.py`): the running workflows, the
+five that ended last, each step's role, route, Kanban status, times and summary, without routing's model catalogue.
+`updates` keeps each session's last look in memory (a gateway restart starts afresh). Routing's `pre_tool_call` hook
+applies goal rules only to a session or a Kanban task, so a hub call passes.
+
+### What routing's authority means for the rest
+
+- **Steering.** Routing's `note`, `pause` and the like need the conversation that owns the workflow (a
+  `ControllerCall` on its session). A hub call has none, so steering from a session would need routing to accept a
+  new kind of authority. Not started.
+- **Handoff.** Routing's notices are injected as user messages that start a master turn (`notices.py`), so a
+  harness agent's text must not take that path. `/routing start <text>` records a grant that releases without
+  another approval, so a typed `/routing handoff <id>` built on it would release a plan written from a harness
+  agent's text. The choice of how a handoff is approved goes to the user.
 
 ## On request (0.2.0, 2026-12-04)
 

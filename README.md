@@ -11,10 +11,13 @@ Once you have turned the hub on in a session, the session also has the hub's MCP
 - `hermes_tool`: lists, describes and runs the Hermes tools you switched on for that harness, such as image
   generation, vision, speech, video, the MCP servers you added to Hermes, or your connected accounts, read only.
   None are on at first.
+- `hermes_routing`: with [agent-routing](https://github.com/Jenseits-von-Wissenschaft/hermes-routing) installed,
+  your routed work, read only: the running workflows with each step's model, state and summary, and what changed
+  since the session last looked.
 
-The Hermes gateway serves both, and refuses calls from sessions you have not turned on. Still to come in HB3
-([docs/ROADMAP.md](docs/ROADMAP.md)): with [agent-routing](https://github.com/Jenseits-von-Wissenschaft/hermes-routing)
-installed, its live updates and handoff, and a settings page in the desktop app.
+The Hermes gateway serves all three, and refuses calls from sessions you have not turned on. Still to come in HB3
+([docs/ROADMAP.md](docs/ROADMAP.md)): handing work to routing from a session, and a settings page in the desktop
+app.
 
 ## How it works
 
@@ -81,8 +84,8 @@ hermes hub undo codex                 # back to before
 | Claude Code | The plugin `hermes-hub` (hooks and the MCP server `hermes`), from a local marketplace in the hub's data folder. It is installed with `claude plugin marketplace add` and `claude plugin install … --scope user`. `~/.claude/settings.json` gets only Claude Code's own records | Nothing: it works from the next session. This includes the Claude app's Code tab |
 | Antigravity | The plugin `hermes-hub` (a hook and the MCP server `hermes`), installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: it works from the next conversation, in the CLI and in the Antigravity app, which shares that folder |
 
-**The tools.** The Hermes gateway serves `hermes_recall` and `hermes_tool` to the `hermes` MCP server, for the
-sessions you turned the hub on in. Turn serving off with the `serving` switch under Settings → Plugins →
+**The tools.** The Hermes gateway serves `hermes_recall`, `hermes_tool` and `hermes_routing` to the `hermes` MCP
+server, for the sessions you turned the hub on in. Turn serving off with the `serving` switch under Settings → Plugins →
 hermes-hub, or with `hermes plugins config hermes-hub`. Each call leaves one line in
 `~/.hermes/plugin-data/hermes-hub/serve/<harness>/calls.jsonl` (for `hermes_tool`, the tool it named, never the
 arguments or the answer), and `hermes hub` shows the latest.

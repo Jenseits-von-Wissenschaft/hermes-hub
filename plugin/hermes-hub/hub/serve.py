@@ -16,7 +16,8 @@ token there, and running proxies read it again (kit 0.4.0).
 Tools: ``hermes_recall`` (Hindsight, read only) and ``hermes_tool``, which lists, describes and runs the Hermes tools
 the user switched on for the harness (``switches.py``). Those run through Hermes's own dispatch with its hooks, in a
 context where no approval is ever granted: Hermes's gate finds no one to ask in a hub thread and refuses (see
-``refusing_approvals``). ``hermes_routing`` follows.
+``refusing_approvals``). ``hermes_routing`` shows the user's routed work while agent-routing is installed, through
+routing's own ``routing_workflow`` tool and nothing else (decision 61; ``routing_view.py``).
 """
 import json
 import os
@@ -28,7 +29,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import NAME, sessions, switches
+from . import NAME, routing_view, sessions, switches
 from .harness_kit import priors, rules
 from .harness_kit import server as kit
 
@@ -46,7 +47,10 @@ BUSY = 'hermes: Hermes is busy with other hub calls; try again in a moment.'
 OFF = 'hermes: the user has switched their Hermes hub off in its settings.'
 INSTRUCTIONS = ("Hermes, the user's own agent, for this session, but only once the user has asked for it with "
                 "\"use my Hermes hub\": hermes_recall searches what Hermes remembers about the user; hermes_tool "
-                "lists, describes and runs the Hermes tools the user switched on for this harness.")
+                "lists, describes and runs the Hermes tools the user switched on for this harness; hermes_routing "
+                "shows the user's routed work (agent-routing) and what changed since this session last looked.")
+NO_ROUTING = ('hermes: agent-routing is not installed in Hermes, so there is no routed work to show. The rest of '
+              'the hub works without it.')
 APPROVAL = ("hermes: {name} needs the user's approval in Hermes, and the hub never asks for approvals, so it did not "
             "run. If the user wants it, they run it in Hermes itself.")
 
@@ -67,6 +71,27 @@ TOOL = {
         'name': {'type': 'string', 'description': 'the Hermes tool; leave it out to list the tools switched on'},
         'describe': {'type': 'boolean', 'description': "true: give the tool's description and arguments, run nothing"},
         'arguments': {'type': 'object', 'description': "the tool's arguments, as its description gives them"}}}}
+
+
+ROUTING = {
+    'description': ("The user's routed work in Hermes (agent-routing: workflows whose steps run on chosen models, many "
+                    "in Codex CLI, Claude Code or Antigravity), read only. action status (the default): the running "
+                    "workflows and the last that ended, with each step's model, state and summary; with workflow_id, "
+                    "that workflow in full. action updates: what changed since this session last looked."),
+    'inputSchema': {'type': 'object', 'properties': {
+        'action': {'type': 'string', 'enum': ['status', 'updates'], 'description': 'status (default) or updates'},
+        'workflow_id': {'type': 'string', 'description': 'status: one workflow in full'}}}}
+
+
+def routing_call(arguments):
+    """routing's ``routing_workflow`` tool through Hermes's dispatch, or None while agent-routing is not loaded."""
+    from tools.registry import registry
+    if 'routing_workflow' not in registry.get_all_tool_names():
+        return None
+    from model_tools import handle_function_call
+    with refusing_approvals():
+        return handle_function_call('routing_workflow', arguments, task_id='hub-routing',
+                                    tool_call_id=f'hub-routing-{time.time():.3f}')
 
 
 def serve_dir(home, harness):
@@ -151,7 +176,7 @@ class HubBridge(kit.Bridge):
     """The kit's Bridge with the session gate and the shared limit on calls running at once."""
 
     def __init__(self, home, harness, slots, *, gate=True, find_process=None, serving=None, switched=None,
-                 catalogue=None, **options):
+                 catalogue=None, routing=None, **options):
         folder = serve_dir(home, harness)
         folder.mkdir(parents=True, exist_ok=True)
         super().__init__(f'hub-{harness}', [], folder, folder / CALLS, label='hermes', subject='session',
@@ -161,6 +186,8 @@ class HubBridge(kit.Bridge):
         self.serving = serving or (lambda: True)
         self.switched = switched or (lambda: [])  # this harness's switches (switches.py)
         self.catalogue = catalogue or (lambda: {})  # the tools the hub can serve: {name: definition + toolset}
+        self.routing = routing or (lambda arguments: None)  # routing_workflow, or None without agent-routing
+        self.watcher = routing_view.Watcher()
         self.find_process = find_process or sessions.harness_process
         self.known = {}  # peer pid -> (when, harness process)
         self.known_lock = threading.Lock()
@@ -220,15 +247,26 @@ class HubBridge(kit.Bridge):
                 self.known[pid] = (now, process)
         return process
 
+    def _conversation(self, request):
+        """The Antigravity conversation a call names in its meta, or None."""
+        meta = request.get('meta') if isinstance(request.get('meta'), dict) else {}
+        found = meta.get('antigravity.google/root_conversation_id') or meta.get('antigravity.google/conversation_id')
+        return str(found)[:120] if self.harness == 'antigravity' and found else None
+
     def on(self, request):
         """Whether the call comes from a session the user turned the hub on in."""
-        meta = request.get('meta') if isinstance(request.get('meta'), dict) else {}
-        conversation = (meta.get('antigravity.google/root_conversation_id') or
-                        meta.get('antigravity.google/conversation_id'))
-        if self.harness == 'antigravity' and conversation and sessions.is_on(
-                self.home, sessions.key('antigravity', {'conversationId': conversation})):
+        conversation = self._conversation(request)
+        if conversation and sessions.is_on(self.home, sessions.key('antigravity', {'conversationId': conversation})):
             return True
         return sessions.on_for_process(self.home, self.harness, self.process_of(request.get('peer_pid')))
+
+    def caller(self, request):
+        """Which session calls: its Antigravity conversation, else its harness process (for updates)."""
+        conversation = self._conversation(request)
+        if conversation:
+            return f'antigravity:{conversation}'
+        process = self.process_of(request.get('peer_pid'))
+        return f"{self.harness}:{process['pid']}:{process['started']}" if process else f'{self.harness}:unknown'
 
     def _note(self, request, why):
         line = {'kind': 'bridge', 'tool': str(request.get('name') or '')[:80], 'ok': False, 'refused': why,
@@ -252,8 +290,11 @@ class HubBridge(kit.Bridge):
             self._note(request, 'busy')
             return BUSY, True
         try:
+            arguments = request.get('arguments') if isinstance(request.get('arguments'), dict) else {}
             if request.get('name') == 'hermes_tool':
-                return self.hermes_tool(request.get('arguments') if isinstance(request.get('arguments'), dict) else {})
+                return self.hermes_tool(arguments)
+            if request.get('name') == 'hermes_routing':
+                return self.hermes_routing(arguments, request)
             return super().answer(request)
         finally:
             self.slots.release()
@@ -270,18 +311,60 @@ class HubBridge(kit.Bridge):
             text = self._tool_text(name, action, arguments, call_id)
         except Exception as exc:  # the tool failed: the harness sees why
             text = json.dumps({'error': f'{name or "hermes_tool"} failed: {type(exc).__name__}: {exc}'[:1000]})
+        return self._record('hermes_tool', action, started, text, inner=name)
+
+    def _record(self, tool, action, started, text, inner=None):
+        """(text, failed), after one call record: tool, action, ok, seconds, size; never arguments or answers."""
         text = text if isinstance(text, str) else json.dumps(text)
         is_error = kit.failed(text)
-        line = {'kind': 'bridge', 'tool': 'hermes_tool', 'action': action, 'ok': not is_error,
+        line = {'kind': 'bridge', 'tool': tool, 'action': action, 'ok': not is_error,
                 'seconds': round(time.time() - started, 2), 'chars': len(text), 'at': round(time.time(), 3)}
-        if name:
-            line['inner'] = name[:80]
+        if inner:
+            line['inner'] = inner[:80]
         try:
             with open(self.evidence, 'a') as handle:
                 handle.write(json.dumps(line) + '\n')
         except OSError:
             pass
         return text, is_error
+
+    def hermes_routing(self, arguments, request):
+        """(text, failed) for one hermes_routing call: status or updates, from routing's own status."""
+        action = arguments.get('action') or 'status'
+        started = time.time()
+        try:
+            text = self._routing_text(str(action)[:40], arguments, request)
+        except Exception as exc:
+            text = json.dumps({'error': f'hermes_routing failed: {type(exc).__name__}: {exc}'[:1000]})
+        return self._record('hermes_routing', str(action)[:40], started, text)
+
+    def _routing_text(self, action, arguments, request):
+        if action not in ('status', 'updates'):
+            return json.dumps({'error': f'hermes: hermes_routing has status and updates, not {action}'})
+        raw = self.routing({'action': 'status'})
+        if raw is None:
+            return json.dumps({'error': NO_ROUTING})
+        try:
+            status = json.loads(raw)
+        except (TypeError, ValueError):
+            status = {'error': str(raw)[:300]}
+        if not isinstance(status, dict) or status.get('error'):
+            problem = status.get('error') if isinstance(status, dict) else status
+            return json.dumps({'error': f'hermes: routing could not give its status: {str(problem)[:300]}'})
+        workflow_id = str(arguments.get('workflow_id') or '').strip()[:120]
+        if action == 'status':
+            if not workflow_id:
+                self.watcher.look(self.caller(request), status)  # updates count from here
+            return json.dumps(routing_view.summary(status, workflow_id or None))
+        found, since = self.watcher.look(self.caller(request), status)
+        if found is None:
+            return json.dumps(dict(routing_view.summary(status), first_look=True,
+                                   note='This session had not looked at routed work before; this is the status. '
+                                        'Later updates give what changed.'))
+        answer = {'since': routing_view._when(since), 'changes': found}
+        if not found:
+            answer['note'] = 'Nothing changed since then.'
+        return json.dumps(answer)
 
     def _tool_text(self, name, action, arguments, call_id):
         tools = self.catalogue()
@@ -323,8 +406,8 @@ class HubBridge(kit.Bridge):
             return _approval_note(name, self.call(name, given, call_id))
 
 
-def _unreachable(arguments):  # HubBridge.answer runs hermes_tool itself; the entry gives the kit its definition
-    return json.dumps({'error': 'hermes: hermes_tool did not run'})
+def _unreachable(arguments):  # HubBridge.answer runs these itself; the entry gives the kit their definitions
+    return json.dumps({'error': 'hermes: this tool did not run'})
 
 
 def _trim(path, keep=CALLS_KEEP):
@@ -340,13 +423,14 @@ class Service:
     """The hub's servers in the gateway: one per harness set up, while serving is on."""
 
     def __init__(self, home, harnesses, *, slots=SLOTS, gate=True, find_process=None, serving=None, switched=None,
-                 find_tools=None, delay=CATALOGUE_DELAY, **options):
+                 find_tools=None, delay=CATALOGUE_DELAY, routing=None, **options):
         self.home, self.harnesses = Path(home), list(harnesses)
         self.options = options  # for each HubBridge (the kit's call and search, in tests)
         self.slots = threading.BoundedSemaphore(slots)
         self.gate, self.find_process, self.serving = gate, find_process, serving
         self.switched = switched or (lambda harness: [])  # harness -> its switches
         self.find_tools = find_tools or servable
+        self.routing = routing or routing_call
         self.delay = delay
         self.found, self.found_at = {}, 0.0
         self.found_lock = threading.Lock()
@@ -381,9 +465,10 @@ class Service:
                 continue
             bridge = HubBridge(self.home, harness, self.slots, gate=self.gate, find_process=self.find_process,
                                serving=self.serving, switched=lambda harness=harness: self.switched(harness),
-                               catalogue=self.tools, **self.options,
+                               catalogue=self.tools, routing=self.routing, **self.options,
                                local={'hermes_recall': recall_tool(self.home),
-                                      'hermes_tool': {'definition': TOOL, 'run': _unreachable}})
+                                      'hermes_tool': {'definition': TOOL, 'run': _unreachable},
+                                      'hermes_routing': {'definition': ROUTING, 'run': _unreachable}})
             _trim(bridge.evidence)
             bridge.start()
             self.bridges[harness] = bridge

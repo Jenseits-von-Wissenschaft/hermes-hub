@@ -55,7 +55,7 @@ def serving_text(places):
     found = runtime.read_status(places.home)
     on = len(sessions.load(places.home))
     if found and runtime._alive(found.get('pid')):
-        return (f"Tools for your sessions (hermes_recall, hermes_tool): served by the gateway (pid {found['pid']}, since "
+        return (f"Tools for your sessions (hermes_recall, hermes_tool, hermes_routing): served by the gateway (pid {found['pid']}, since "
                 f"{_ago(found.get('at'))}); {on} session{'s' * (on != 1)} turned on. Off switch: Settings → Plugins → "
                 'hermes-hub, or hermes plugins config hermes-hub')
     return (f'Tools for your sessions: not served now. The gateway serves them once it has loaded hub {VERSION}: '

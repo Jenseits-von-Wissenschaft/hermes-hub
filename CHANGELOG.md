@@ -1,7 +1,21 @@
 # Changelog
 
-Installed in the author's Hermes: **0.4.0** (Dec 4, with kit 0.4.2), set up in ask mode for Codex CLI, Claude Code and
+Installed in the author's Hermes: **0.4.0** (Dec 4, with kit 0.4.2; 0.5.0 built), set up in ask mode for Codex CLI, Claude Code and
 Antigravity. No Hermes tools are switched on.
+
+## 0.5.0 (2026-12-04): your routed work in your sessions (HB3, slice 3, first part)
+
+- **`hermes_routing`**, the third tool of the `hermes` MCP server, while agent-routing is installed in Hermes:
+  - `status` (the default): the workflows still running and the five that ended last. Each step shows its role,
+    route (provider, model, effort), Kanban status, times and a short summary. With `workflow_id`, one workflow in
+    full.
+  - `updates`: what changed since this session last looked: new workflows, a workflow's state, a step's status, with
+    the summary of each step that finished.
+- **Only through routing's own tool.** The hub asks `routing_workflow` for `status` through Hermes's dispatch, and
+  nothing else (decision 61); it never imports routing. Without routing the tool says so, and the rest of the hub
+  works as before.
+- **Not yet:** handing work to routing from a session, and steering routed steps. Both need routing's authority, and
+  the handoff waits for the user's choice of how it is approved.
 
 ## 0.4.0 (2026-12-04): the Hermes tools you switch on, per harness (HB3, slice 2)
 
