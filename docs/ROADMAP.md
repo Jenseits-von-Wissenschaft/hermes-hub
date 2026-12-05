@@ -12,10 +12,13 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
   - The offline tests pass.
   - Setup, a second setup and undo with the real `claude` and `agy` in scratch homes return every file byte for byte.
   - A live session in each harness knew the user (below).
-- **Not done yet: the gate.** The gate needs the user's go-ahead in three places:
-  - installing the hub into `~/.hermes`;
-  - setup on the real `~/.codex`, `~/.claude` and `~/.gemini`;
-  - creating the private GitHub repository.
+- **Installed and set up (Dec 4, at the user's word).** The hub and routing 1.25.1 are installed in `~/.hermes`. Setup
+  ran for all three harnesses on the user's real configs, with backups under `~/.hermes/backups/hermes-hub-*`.
+  - The private repository is `Jenseits-von-Wissenschaft/hermes-hub`.
+  - First real session starts: Claude Code got 8,062 characters with 6 memories recalled, and Antigravity 7,878 with 6.
+    Antigravity answered from the priors.
+- **The gate's last part is the user's.** It is a session the user opens in each harness. Codex runs the hook only
+  after the user trusts it in `/hooks`.
 
 ## Stages
 

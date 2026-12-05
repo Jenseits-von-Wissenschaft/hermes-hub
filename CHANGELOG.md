@@ -1,5 +1,7 @@
 # Changelog
 
+Installed in the author's Hermes: **0.1.0** (Dec 4), set up for Codex CLI, Claude Code and Antigravity.
+
 ## 0.1.0 (2026-12-04): Hermes priors in your own coding sessions (HB2)
 
 - **`hermes-priors`**, the session-start hook. It gives a new Codex CLI, Claude Code or Antigravity session the
