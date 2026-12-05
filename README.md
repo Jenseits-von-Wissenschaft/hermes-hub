@@ -1,8 +1,9 @@
 # hermes-hub
 
-Hermes in your own coding sessions. With the hub set up, a new Codex CLI, Claude Code or Antigravity session starts
-with your **Hermes priors**: the working style from `SOUL.md`, your Hermes memory files (`USER.md`, `MEMORY.md`, as
-far as Hermes has them switched on) and a short Hindsight recall for the repository you work in. They are read only.
+Hermes in your own coding sessions. With the hub set up, a Codex CLI, Claude Code or Antigravity session gets your
+**Hermes priors** when you ask for them: say **"use my Hermes hub"** in a prompt. The priors are the working style
+from `SOUL.md`, your Hermes memory files (`USER.md`, `MEMORY.md`, as far as Hermes has them switched on) and a short
+Hindsight recall for the repository you work in and your prompt. They are read only.
 
 This is the hub's first stage (HB2 in [docs/ROADMAP.md](docs/ROADMAP.md)). The next stage (HB3) adds a `hermes` MCP
 server for your sessions: recall on demand, the Hermes tools you choose per harness and, with
@@ -11,21 +12,41 @@ handoff. It also adds a settings page.
 
 ## How it works
 
-Each harness runs a session-start hook: `bin/hermes-priors`, a standard-library script. Hermes does not need to be
-running.
+Each harness runs a hook: `bin/hermes-priors`, a standard-library script. Hermes does not need to be running.
+
+### Two modes
+
+| Mode | What happens |
+| --- | --- |
+| **ask** (default) | Nothing, until a prompt asks for the hub: "use my Hermes hub" (also with, via, through, ask, consult, check or activate **my** Hermes hub). The priors, recalled for that prompt, then come with it, and the hub stays on for the rest of that session. Asked again later in the session, it adds a recall for the new prompt. After a compaction, that session gets the priors again |
+| **always** | Every new, cleared and compacted session starts with the priors |
+
+The hooks per harness:
+
+| Harness | ask | always |
+| --- | --- | --- |
+| Codex CLI | `UserPromptSubmit`, and `SessionStart` on `compact` | `SessionStart` |
+| Claude Code | `UserPromptSubmit`, and `SessionStart` on `compact` | `SessionStart` |
+| Antigravity | `PreInvocation`, on the first model call of a turn | `SessionStart` |
+
+In ask mode the hook runs on every prompt, so a prompt without "my hermes" in it ends in the shell script before
+Python starts. The sessions the hub is on in are listed in `~/.hermes/plugin-data/hermes-hub/sessions.json`.
+
+### Details
 
 - **What the hook reads.** It reads your Hermes home and asks your local Hindsight server for memories about this
   repository. Recall runs no model, and is left out after 4 seconds.
 - **What it prints.** It prints the block in the form the harness reads:
   - Codex CLI and Claude Code: `additionalContext`
   - Antigravity: a system message
-- **When it runs.** On new, cleared and compacted sessions. It never runs on resumed sessions, whose transcript
-  already has the priors.
+- **When it gives nothing.** On resumed sessions, whose transcript already has the priors, and, in ask mode, on any
+  prompt that does not ask for the hub.
 - **Routed steps.** It gives nothing to steps that agent-routing runs (`HERMES_ROUTED_STEP`), because those carry
   their own priors.
 - **It never holds up a session.** Whatever goes wrong, the hook exits 0, at worst with nothing printed.
-- **Log.** Each run leaves one line in `~/.hermes/plugin-data/hermes-hub/priors.jsonl`: the time, the harness, the
-  size and the recall count. The text is never logged.
+- **Log.** Each run that gives something leaves one line in `~/.hermes/plugin-data/hermes-hub/priors.jsonl`: the
+  time, the harness, the size and the recall count. The text is never logged, and prompts that do not ask for the
+  hub leave nothing.
 
 The block holds about 8,000 characters, or 2,000 tokens. It goes to the model provider of the harness you use, as
 anything in your prompt does. Secret-looking text is masked first.
@@ -43,15 +64,16 @@ hermes hub priors                     # the block a session here would get
 
 ```bash
 hermes hub setup codex --dry-run      # what it would change
-hermes hub setup codex                # backs up, then writes the hook
+hermes hub setup codex                # backs up, then writes the hooks (ask mode)
+hermes hub setup codex --mode always  # the priors in every session instead
 hermes hub undo codex                 # back to before
 ```
 
 | Harness | What setup writes | Before it works |
 | --- | --- | --- |
-| Codex CLI | A `SessionStart` group in `~/.codex/hooks.json` (`$CODEX_HOME`) | Trust the hook once in Codex: `/hooks`. Codex runs no new or changed hook before you trust it |
-| Claude Code | The plugin `hermes-hub`, from a local marketplace in the hub's data folder. It is installed with `claude plugin marketplace add` and `claude plugin install … --scope user`. `~/.claude/settings.json` gets only Claude Code's own records | Nothing: the next session has the priors. This includes the Claude app's Code tab |
-| Antigravity | The plugin `hermes-hub`, installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: the next conversation has them, in the CLI and in the Antigravity app, which shares that folder |
+| Codex CLI | Hook groups in `~/.codex/hooks.json` (`$CODEX_HOME`) | Trust the hooks once in Codex: `/hooks`. Codex runs no new or changed hook before you trust it, so trust them again after a change of mode |
+| Claude Code | The plugin `hermes-hub`, from a local marketplace in the hub's data folder. It is installed with `claude plugin marketplace add` and `claude plugin install … --scope user`. `~/.claude/settings.json` gets only Claude Code's own records | Nothing: it works from the next session. This includes the Claude app's Code tab |
+| Antigravity | The plugin `hermes-hub`, installed with `agy plugin install` into `~/.gemini/config/plugins` | Nothing: it works from the next conversation, in the CLI and in the Antigravity app, which shares that folder |
 
 **Backups.** Before its first change, setup copies every file that it, or the harness's own commands, may change to
 `~/.hermes/backups/hermes-hub-<harness>-<time>/`.

@@ -6,6 +6,9 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-04)
 
+- **On request (0.2.0, installed and set up Dec 4).** At the user's word, sessions get nothing from Hermes until a
+  prompt says "use my Hermes hub". All three harnesses run in ask mode; `--mode always` brings back 0.1.0's
+  behaviour. A live ask in each harness knew the user (below). Codex runs the new hooks once the user trusts them.
 - **HB2 built (0.1.0).** It has the `hermes-priors` session hook, and `hermes hub setup/undo` for Codex CLI, Claude
   Code and Antigravity. The harness kit's master copy (0.3.0) lives here. Routing 1.25.1 pins it.
 - **Checks.**
@@ -41,6 +44,9 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
   - sending as the user;
   - memory writes, until HB4;
   - approvals.
+- **On request** (Dec 4, the user: "activate Hermes functions only when I say use my Hermes hub"). The hub stays
+  out of a session until the user asks for it there; then it is on for the rest of that session. This holds for
+  the priors from 0.2.0 and for HB3's tools.
 - **Routing in the user's sessions** (61), from HB3. While routing is installed, the hub reaches it only through
   routing's own `routing_workflow` tool, by Hermes's dispatch. A handoff stays a proposal that the user approves in
   Hermes by typing. Without routing, the hub stands alone.
@@ -101,3 +107,31 @@ config:
 | Antigravity | gemini-4-carbon, low | 11.9 s | 11,928 (0) | 121 | Style, a recalled memory |
 
 An Antigravity run with `HERMES_ROUTED_STEP` set got no priors. The hook logged "skipped: a routed step".
+
+## On request (0.2.0, 2026-12-04)
+
+### Facts per harness
+
+- **Codex CLI.** `UserPromptSubmit` gets `prompt` and `turn_id` with the common fields, takes no matcher, and adds
+  plain stdout or `hookSpecificOutput.additionalContext` as developer context; `additionalContextLimit` applies.
+- **Claude Code.** `UserPromptSubmit` gets `prompt`, takes no matcher, and adds plain stdout or `additionalContext`
+  (10,000 characters at most). Exit 2 or `"decision": "block"` would block the prompt; other failures do not.
+- **Antigravity.** It has no prompt hook. `PreInvocation` runs before every model call with `lastUserInput`, and
+  `invocationNum` is 0 on the first call of each turn: a probe saw 0 and 1 in a turn with a tool call, then 0 again
+  in the next turn. A hook that printed nothing did not block the turn, but the hub prints `{}` anyway.
+
+### Live check
+
+One prompt per harness, from a scratch repository, with the user's real setup for Claude Code and Antigravity and
+the setup's `hooks.json` in a scratch `CODEX_HOME` for Codex (`--dangerously-bypass-hook-trust`). Each began
+"use my Hermes hub" and asked what the agent knew about the user.
+
+| Harness | Model | Answer | Cost |
+| --- | --- | --- | --- |
+| Claude Code | Haiku | Style, and a project from the memory files | $0.004 |
+| Antigravity | gemini-4-carbon, low | The same | 11,495 input, 54 output |
+| Codex CLI | gpt-6.1-sol, low | The same | 16,948 input |
+
+Each hook gave 6,511 characters and recorded its session as on. The three recalls ran at once and each passed the
+4-second limit, so the blocks held the files only; a single recall afterwards took 2.4 s.
+

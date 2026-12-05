@@ -1,6 +1,26 @@
 # Changelog
 
-Installed in the author's Hermes: **0.1.0** (Dec 4), set up for Codex CLI, Claude Code and Antigravity.
+Installed in the author's Hermes: **0.2.0** (Dec 4), set up in ask mode for Codex CLI, Claude Code and Antigravity.
+
+## 0.2.0 (2026-12-04): Hermes only when you ask for it
+
+- **Ask mode, the new default** (`hermes hub setup <harness> --mode ask|always`). Nothing reaches a session until a
+  prompt asks for the hub: "use my Hermes hub", or with, via, through, ask, consult, check or activate it. "My" is
+  required, so talk about the hub as a project does not count.
+  - The first ask in a session gives the priors, recalled for that prompt, and turns the hub on for the rest of the
+    session (`sessions.json`, the newest 300 for 30 days).
+  - A later ask in the same session gives a recall for the new prompt only.
+  - A session the hub is on in gets the priors again after its context is compacted (Codex CLI and Claude Code).
+- **The hooks.**
+  - Codex CLI and Claude Code: `UserPromptSubmit`, plus `SessionStart` with the matcher `compact`.
+  - Antigravity: `PreInvocation`, acting on the first model call of a turn (`invocationNum` 0).
+  - **Always mode** keeps 0.1.0's session-start hook.
+  - Setup run again keeps the recorded mode.
+- **Cheap on every prompt.** `bin/hermes-priors` drops prompts that do not mention "my hermes" before Python starts.
+  Antigravity always gets a JSON object back, and its hook command prints `{}` should the script be gone.
+- **`hermes hub`** shows each harness's mode and its last ask.
+- **`harness_kit` 0.3.1:** `places.session_context` takes the hook event, and `places.PROMPT_EVENTS` names each
+  harness's prompt hook. Routing still pins 0.3.0, which it can keep until it next syncs.
 
 ## 0.1.0 (2026-12-04): Hermes priors in your own coding sessions (HB2)
 
