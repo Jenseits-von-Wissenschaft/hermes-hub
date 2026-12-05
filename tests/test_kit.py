@@ -2,6 +2,7 @@
 config without PyYAML, and builds the priors a session starts with."""
 import ast
 import http.server
+import io
 import json
 import shutil
 import subprocess
@@ -47,7 +48,7 @@ def _imports(path):
 
 
 def test_the_kit_imports_nothing_from_the_plugin_that_carries_it():
-    assert VERSION == '0.3.1' and {'rules', 'server', 'proxy', 'context', 'places', 'priors', 'redact'} <= MODULES
+    assert VERSION == '0.4.0' and {'rules', 'server', 'proxy', 'context', 'places', 'priors', 'redact'} <= MODULES
     for path in KIT.glob('*.py'):
         for level, module, names in _imports(path):
             assert level <= 1, f'{path.name} reaches outside harness_kit: {"." * level}{module}'
@@ -180,3 +181,37 @@ def test_the_session_hook_runs_on_the_system_python_without_pyyaml(tmp_path, hin
     assert done.returncode == 0, done.stderr
     text = json.loads(done.stdout)['hookSpecificOutput']['additionalContext']
     assert 'Prefer short answers' in text and 'The user keeps repos private.' in text
+
+
+def _echo_bridge(tmp_path):
+    from hermes_hub_plugin.hub.harness_kit import server
+    bridge = server.Bridge('t', [], tmp_path, tmp_path / 'evidence.jsonl', local={'echo': {
+        'definition': {'description': 'echo', 'inputSchema': {'type': 'object'}},
+        'run': lambda arguments: json.dumps({'said': arguments.get('x')})}})
+    bridge.start()
+    return bridge
+
+
+def test_the_proxy_reads_the_new_spec_when_the_server_restarted(tmp_path):
+    from hermes_hub_plugin.hub.harness_kit import proxy, server
+    spec_path = tmp_path / server.SPEC_NAME
+    first = _echo_bridge(tmp_path)
+    out = io.StringIO()
+    client = proxy.Server(proxy.read_spec(spec_path), out=out, path=str(spec_path))
+    first.stop()
+    second = _echo_bridge(tmp_path)  # a new socket and token, and the spec rewritten
+    try:
+        client.call(1, {'name': 'echo', 'arguments': {'x': 1}, '_meta': {'conversation': 'c1'}})
+    finally:
+        second.stop()
+    reply = json.loads(out.getvalue())['result']
+    assert reply['isError'] is False and json.loads(reply['content'][0]['text']) == {'said': 1}
+    assert second.answer({'token': 'stale', 'name': 'echo'})[1] is True
+
+
+def test_a_proxy_without_its_spec_serves_no_tools(tmp_path):
+    from hermes_hub_plugin.hub.harness_kit import proxy
+    out = io.StringIO()
+    proxy.Server(proxy.read_spec(tmp_path / 'none.json') or dict(proxy.IDLE), out=out).handle(
+        {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+    assert json.loads(out.getvalue())['result']['tools'] == []

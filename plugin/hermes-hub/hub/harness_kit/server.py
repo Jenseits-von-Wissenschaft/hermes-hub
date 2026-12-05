@@ -169,11 +169,17 @@ class Bridge:
             except ValueError:
                 return
             text, is_error = self.answer(request)
-            conn.sendall((json.dumps({'result': text, 'error': is_error}) + '\n').encode())
+            reply = {'result': text, 'error': is_error}
+            if not self.trusted(request):
+                reply['refused'] = True  # a proxy started before a restart reads the new token and tries again
+            conn.sendall((json.dumps(reply) + '\n').encode())
+
+    def trusted(self, request):
+        return isinstance(request, dict) and secrets.compare_digest(str(request.get('token') or ''), self.token)
 
     def answer(self, request):
         """(result text, failed) for one forwarded call."""
-        if not isinstance(request, dict) or not secrets.compare_digest(str(request.get('token') or ''), self.token):
+        if not self.trusted(request):
             return f'{self.label}: this request is not from this {self.subject}', True
         name = str(request.get('name') or '')
         arguments = request.get('arguments') if isinstance(request.get('arguments'), dict) else {}

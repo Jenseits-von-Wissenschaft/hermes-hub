@@ -11,6 +11,11 @@ Hermes, and imports nothing from its package.
 
 The spec's ``label``, ``subject``, ``host`` and ``server_info`` set the wording of this proxy's own failures and its
 server name, so each plugin keeps its own voice.
+
+A long-lived serving process (the hub's, in the Hermes gateway) gets a new socket and token when it restarts, and
+rewrites the spec: a call that finds no server, or is refused, reads the spec again and tries once more. A spec
+that is not there yet gives a server with no tools (``idle``), so the harness does not report a failed server. The
+``_meta`` of a call (Antigravity sends its conversation id there) goes along as ``meta``.
 """
 import json
 import socket
@@ -22,10 +27,14 @@ CALL_SECONDS = 900  # image generation and crawls can take minutes; the harness'
 SERVER = 'hermes'
 
 
-def ask(spec, name, arguments):
-    """One call forwarded to the serving Hermes process: (text, is_error)."""
+def ask(spec, name, arguments, meta=None):
+    """One call forwarded to the serving Hermes process: (text, is_error, retry), ``retry`` when no server answered
+    or it refused the token (it may have restarted with a new one)."""
     label, subject, host = spec.get('label') or 'hermes', spec.get('subject') or 'session', spec.get('host') or 'Hermes'
-    request = json.dumps({'token': spec['token'], 'name': name, 'arguments': arguments}) + '\n'
+    request = {'token': spec.get('token'), 'name': name, 'arguments': arguments}
+    if isinstance(meta, dict):
+        request['meta'] = meta
+    request = json.dumps(request) + '\n'
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(CALL_SECONDS)
@@ -37,18 +46,30 @@ def ask(spec, name, arguments):
                 if not chunk:
                     break
                 data += chunk
-    except OSError as exc:
-        return f'{label}: {host} did not answer ({exc}); the {subject} may have ended', True
+    except (OSError, KeyError, TypeError) as exc:
+        return f'{label}: {host} did not answer ({exc}); the {subject} may have ended', True, True
     try:
         answer = json.loads(data.decode('utf-8', 'replace'))
     except ValueError:
-        return f'{label}: {host} sent no readable answer', True
-    return str(answer.get('result') or ''), bool(answer.get('error'))
+        return f'{label}: {host} sent no readable answer', True, False
+    return str(answer.get('result') or ''), bool(answer.get('error')), bool(answer.get('refused'))
+
+
+def read_spec(path):
+    try:
+        with open(path) as handle:
+            spec = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return spec if isinstance(spec, dict) and isinstance(spec.get('tools'), list) else None
+
+
+IDLE = {'tools': [], 'instructions': 'Hermes is not serving tools here yet.'}
 
 
 class Server:
-    def __init__(self, spec, out=sys.stdout):
-        self.spec = spec
+    def __init__(self, spec, out=sys.stdout, path=None):
+        self.spec, self.path = spec, path
         self.out = out
         self.lock = threading.Lock()
         self.names = {tool['name'] for tool in spec['tools']}
@@ -74,7 +95,13 @@ class Server:
                                                                       f'{subject}'}], 'isError': True})
             return
         arguments = params.get('arguments') if isinstance(params.get('arguments'), dict) else {}
-        text, is_error = ask(self.spec, name, arguments)
+        meta = params.get('_meta') if isinstance(params.get('_meta'), dict) else None
+        text, is_error, retry = ask(self.spec, name, arguments, meta)
+        if retry and self.path:  # the serving process may have restarted: its new socket and token are in the spec
+            fresh = read_spec(self.path)
+            if fresh and (fresh.get('socket'), fresh.get('token')) != (self.spec.get('socket'), self.spec.get('token')):
+                self.spec = fresh
+                text, is_error, _ = ask(self.spec, name, arguments, meta)
         self.reply(ident, {'content': [{'type': 'text', 'text': text}], 'isError': is_error})
 
     def handle(self, message):
@@ -112,9 +139,7 @@ class Server:
 
 
 def main():
-    with open(sys.argv[1]) as handle:
-        spec = json.load(handle)
-    Server(spec).serve(sys.stdin)
+    Server(read_spec(sys.argv[1]) or dict(IDLE), path=sys.argv[1]).serve(sys.stdin)
 
 
 if __name__ == '__main__':
