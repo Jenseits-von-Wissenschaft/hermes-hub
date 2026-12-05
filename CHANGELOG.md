@@ -1,6 +1,7 @@
 # Changelog
 
-Installed in the author's Hermes: **0.3.0** (Dec 4), set up in ask mode for Codex CLI, Claude Code and Antigravity.
+Installed in the author's Hermes: **0.4.0** (Dec 4, with kit 0.4.2), set up in ask mode for Codex CLI, Claude Code and
+Antigravity. No Hermes tools are switched on.
 
 ## 0.4.0 (2026-12-04): the Hermes tools you switch on, per harness (HB3, slice 2)
 
@@ -18,6 +19,8 @@ Installed in the author's Hermes: **0.3.0** (Dec 4), set up in ask mode for Code
   approval code refused in 0.3 s with the gateway's ask flag, and at once without it.
 - **Records.** A `hermes_tool` call's line names the action and the tool, never its arguments or answer.
 - **The activation text** now names both tools.
+- **`harness_kit` 0.4.2.** A memory server's MCP tools whose name says they change memory (Hindsight's
+  `create/update/refresh_mental_model`) are never served, like `memory`.
 
 ## 0.3.0 (2026-12-04): the hub's tools, for the sessions you turned on (HB3, slice 1)
 

@@ -6,9 +6,12 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-04)
 
+- **HB3 slice 2 (0.4.0, installed Dec 4).** `hermes_tool` lists, describes and runs the Hermes tools switched on
+  per harness (`hermes hub tools`, or Settings → Plugins), all off at first. Results are under "HB3 slice 2" below.
+  Slices 3 (`hermes_routing`) and 4 (the desktop page) follow.
 - **HB3 started (0.3.0, installed Dec 4).** Slice 1 is built: the `hermes` MCP server in each harness, served by the
   gateway, with `hermes_recall`, the session gate, the busy limit and the off switch. Results are under "HB3 slice 1"
-  below. Slices 2–4 follow.
+  below.
 - **On request (0.2.0, installed and set up Dec 4).** At the user's word, sessions get nothing from Hermes until a
   prompt says "use my Hermes hub". All three harnesses run in ask mode; `--mode always` brings back 0.1.0's
   behaviour. A live ask in each harness knew the user (below). Codex runs the new hooks once the user trusts them.
@@ -159,9 +162,10 @@ request as the user decided on Dec 4.
 
 ### Settings and records
 
-- **Settings.** `plugin-data/hermes-hub/settings.json`: serving on or off, and the tools switched on per harness.
-  Recall starts on. Connected accounts and chat search start off (decision 54). Sending as the user, memory writes
-  and approvals are never offered.
+- **Settings.** The plugin's own settings (`config_schema`, decided in slice 1, since Settings → Plugins renders them
+  with no desktop code): `serving`, and the tools switched on per harness (`tools_<harness>`). Recall is always on.
+  Every other tool starts off, connected accounts and chat search included (decision 54). Sending as the user,
+  memory writes and approvals are never offered.
 - **Recent calls.** `calls.jsonl` records the harness, tool, ok, seconds and size, never arguments or results.
 - **Where they show.** `hermes hub` shows all of it. A "Hub" page in the desktop app, alongside routing's, shows
   the harnesses, tool switches, priors preview, recent calls and the off switch.
@@ -209,6 +213,47 @@ the backlog went up to 128 (kit 0.4.1), and harness-process lookups now run one 
 | --- | --- | --- |
 | "use my Hermes hub", then call `hermes_recall` | The prompt hook turned the session on (8,123 characters, 6 memories). The call was answered in 2.4 s, and the model reported what it found | $0.006 |
 | Call `hermes_recall`, without asking for the hub | Refused ("not turned on in this session"). The model reported it and did not retry | $0.005 |
+
+## HB3 slice 2 results (2026-12-04)
+
+### Decisions in the slice
+
+- **One tool, schemas on demand.** `hermes_tool` with no arguments lists the tools switched on for the harness (name,
+  toolset, one line); with `describe` it gives one tool's description and arguments; with arguments Hermes runs it
+  through `handle_function_call`, hooks included. A session sees two tools, whatever is switched on.
+- **Switches** are lists in the plugin's settings, one per harness. An entry names a tool, a toolset or
+  `connections`. `hermes hub tools <harness> on|off …` writes them through `ctx.set_config` and refuses names the
+  gateway cannot serve. They are read on each call.
+- **The catalogue.** The gateway writes what it can serve to `serve/catalogue.json` 30 s after it starts (once MCP
+  servers have connected) and whenever the list changes. Only tools the kit's rules allow are in it; the rules are
+  checked again on each call, in case the list is stale.
+- **Approvals.** A hub call runs on a bare thread: no session, platform or notifier. Hermes's gate then refuses any
+  approval: in the gateway (`HERMES_EXEC_ASK` set) as "approval required" with nobody to ask, otherwise BLOCKED
+  (fail-closed). The hub binds the interactive flag off and replaces Hermes's "asking the user" text with a plain
+  refusal. A probe with Hermes's real gate in a thread refused in 0.32 s and at once. Only the user's global choices
+  (approvals off, yolo) would let a flagged call through, as in Hermes itself.
+- **Memory servers (kit 0.4.2).** The first catalogue listed `mcp__hindsight__create_mental_model`,
+  `update_mental_model` and `refresh_mental_model`. A memory server's MCP tools whose name says they change memory
+  are now never served, like `memory`. Routing still pins kit 0.3.0 and should take 0.4.2 when it next pins.
+
+### What the user's gateway can serve
+
+Connected accounts (read only), Hindsight's read tools, `obsidian_context`, `session_search`,
+`slides_to_markdown_host`, `text_to_speech` and `vision_analyze`. Web, image generation, video and crawl4ai are not
+available in the gateway now, so they are not listed.
+
+### Live check (Claude Code, Haiku, the user's real setup)
+
+Installed at 21:10 (gateway pid 50990). For the check, `hermes hub tools claude-code on
+mcp__hindsight__list_mental_models`, switched off again afterwards.
+
+| Prompt | Result | Cost |
+| --- | --- | --- |
+| "use my Hermes hub", then `hermes_tool` with no arguments, then with that name and `{}` | The hook turned the session on (8,268 characters, 6 memories). The list named the one tool; the run went through Hermes's dispatch in the gateway in 0.21 s and returned `{"items":[],"total":0}`. The call log named the tool, never the arguments | $0.006 |
+
+The first install of 0.4.0 failed to load: an unquoted colon in `plugin.yaml`'s description, so the gateway skipped
+the plugin (the priors hooks, which run the plugin's scripts directly, kept working). A test now parses the
+manifest.
 
 ## On request (0.2.0, 2026-12-04)
 
