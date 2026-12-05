@@ -186,6 +186,10 @@ def _save_state(home, state):
 def _backup(places, harness, paths):
     stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
     folder = places.home / 'backups' / f'{NAME}-{harness}-{stamp}'
+    number = 1
+    while folder.exists():  # never another backup's folder, even within the same second
+        number += 1
+        folder = places.home / 'backups' / f'{NAME}-{harness}-{stamp}-{number}'
     files = {}
     for index, path in enumerate(paths):
         path = Path(path)
