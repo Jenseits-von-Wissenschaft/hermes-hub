@@ -267,6 +267,12 @@ five that ended last, each step's role, route, Kanban status, times and summary,
 `updates` keeps each session's last look in memory (a gateway restart starts afresh). Routing's `pre_tool_call` hook
 applies goal rules only to a session or a Kanban task, so a hub call passes.
 
+### Live check (Claude Code, Haiku, the user's real setup)
+
+Installed at 21:55 (gateway pid 57061). "use my Hermes hub", then `hermes_routing` status and updates: status answered
+in 0.52 s (no workflow running, the five that ended last, each step with its route and summary), updates in 0.47 s
+("nothing changed"), $0.007. Haiku reported six ended workflows; a direct call returned five, as designed.
+
 ### What routing's authority means for the rest
 
 - **Steering.** Routing's `note`, `pause` and the like need the conversation that owns the workflow (a
