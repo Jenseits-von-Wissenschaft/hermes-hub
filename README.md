@@ -7,7 +7,7 @@ a prompt) or **Always** (every new session). The priors are the working style
 from `SOUL.md`, your Hermes memory files (`USER.md`, `MEMORY.md`, as far as Hermes has them switched on) and a short
 Hindsight recall for the repository you work in and your prompt. They are read only.
 
-Once you have turned the hub on in a session, the session also has the hub's MCP server, `hermes`, with two tools:
+Once you have turned the hub on in a session, the session also has the hub's MCP server, `hermes`, with three tools:
 
 - `hermes_recall`: a search of your Hermes memory for any question.
 - `hermes_tool`: lists, describes and runs the Hermes tools you switched on for that harness, such as image
@@ -17,6 +17,9 @@ Once you have turned the hub on in a session, the session also has the hub's MCP
   your routed work: the running workflows with each step's model, state and summary, and what changed since the
   session last looked. A session can also propose work for routing (a handoff). Only you start it, by typing
   `/routing handoff <id>` in a Hermes chat, which runs it as `/routing start` would.
+  With agent-routing 1.27.0, a session can also steer a routed step. A note reaches the step's agent at once,
+  marked as written by the session's agent, not by you. A stop or a restart with a note is only a proposal: it
+  happens when you type `/routing steer <id>` in a Hermes chat, and expires after 24 hours.
 
 The Hermes gateway serves all three, and refuses calls from sessions you have not turned on.
 

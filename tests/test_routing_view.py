@@ -69,7 +69,7 @@ def test_hermes_routing_reads_routing_status_only(home):
         answer, _ = _ask(service, action='updates')
         assert [c['step'] for c in answer['changes']] == ['code']
         answer, is_error = _ask(service, action='cancel', workflow_id='wf-build')
-        assert is_error and 'status, updates, handoff and withdraw' in answer['error']
+        assert is_error and 'status, updates, handoff, note, stop, restart, withdraw' in answer['error']
         assert all(call == {'action': 'status'} for call in state['calls']) and len(state['calls']) == 2
         log = (serve.serve_dir(home, 'claude-code') / serve.CALLS).read_text()
         assert [json.loads(line)['action'] for line in log.splitlines()] == ['status', 'updates', 'cancel']
@@ -129,3 +129,61 @@ def test_pending_handoffs_show_in_the_status():
                                        {'handoff_id': 'h-2', 'state': 'started', 'created_at': 1796436000.0}])
     found = routing_view.summary(status)['pending_handoffs']
     assert [h['handoff_id'] for h in found] == ['h-1'] and 'created_at' not in found[0] and found[0]['created']
+
+
+def test_a_note_goes_straight_to_routing_and_a_stop_is_a_proposal(home):
+    """0.9.0 with routing 1.27.0: the user's choice on Dec 5."""
+    calls = []
+
+    def routing(arguments):
+        calls.append(arguments)
+        if arguments['action'] == 'session_note':
+            return json.dumps({'workflow_id': 'wf-build', 'step_id': 'code', 'note_id': 7,
+                               'delivery': 'with its next tool result'})
+        if arguments['action'] == 'steer_propose':
+            return json.dumps({'steer_id': 's-0123abcd', 'state': 'pending', 'confirm': '/routing steer s-0123abcd',
+                               'expires_in_hours': 24})
+        if arguments['action'] == 'steer_withdraw':
+            return json.dumps({'steer_id': arguments['steer_id'], 'state': 'withdrawn'})
+        return json.dumps(_status())
+    service = serve.Service(home, ['claude-code'], find_process=lambda harness, pid: PROCESS, delay=None,
+                            routing=routing).start()
+    sessions.turn_on(home, 'claude-code:s1', harness='claude-code', cwd='/Users/u/Projects/parser', process=PROCESS)
+    origin = {'harness': 'claude-code', 'label': 'Claude Code', 'cwd': '/Users/u/Projects/parser'}
+    try:
+        answer, is_error = _ask(service, action='note', workflow_id='wf-build', step_id='code', text='Use pytest -x.')
+        assert not is_error and answer['delivery'] == 'with its next tool result'
+        assert calls[-1] == {'action': 'session_note', 'workflow_id': 'wf-build', 'step_id': 'code',
+                             'text': 'Use pytest -x.', 'origin': origin}
+        answer, is_error = _ask(service, action='stop', workflow_id='wf-build', step_id='code')
+        assert not is_error and 'Nothing happens until you type /routing steer s-0123abcd' in answer['tell_the_user']
+        assert calls[-1] == {'action': 'steer_propose', 'kind': 'stop', 'workflow_id': 'wf-build', 'step_id': 'code',
+                             'origin': origin}
+        _ask(service, action='restart', workflow_id='wf-build', step_id='code', text='Start from the tests.')
+        assert calls[-1]['kind'] == 'restart' and calls[-1]['note'] == 'Start from the tests.'
+        answer, is_error = _ask(service, action='withdraw', steer_id='s-0123abcd')
+        assert not is_error and answer['state'] == 'withdrawn' and calls[-1]['action'] == 'steer_withdraw'
+        count = len(calls)
+        assert 'needs workflow_id and step_id' in _ask(service, action='note', text='x')[0]['error']
+        assert 'needs text' in _ask(service, action='restart', workflow_id='w', step_id='s')[0]['error']
+        assert 'at most 4000' in _ask(service, action='note', workflow_id='w', step_id='s', text='x' * 4001)[0]['error']
+        assert len(calls) == count, 'refused before routing is asked'
+    finally:
+        service.stop()
+
+
+def test_an_older_routing_says_steering_comes_with_1_27(home):
+    service = _service(home, lambda arguments: json.dumps({'error': 'unsupported_action: session_note'}))
+    try:
+        answer, is_error = _ask(service, action='note', workflow_id='w', step_id='s', text='x')
+        assert is_error and 'agent-routing 1.27.0' in answer['error']
+    finally:
+        service.stop()
+
+
+def test_pending_steers_show_in_the_status():
+    status = dict(_status(), steers=[{'steer_id': 's-1', 'state': 'pending', 'created_at': 1796436000.0,
+                                      'kind': 'stop', 'workflow_id': 'wf-build', 'step_id': 'code'},
+                                     {'steer_id': 's-2', 'state': 'done', 'created_at': 1796436000.0}])
+    found = routing_view.summary(status)['pending_steers']
+    assert [s['steer_id'] for s in found] == ['s-1'] and 'created_at' not in found[0] and found[0]['created']

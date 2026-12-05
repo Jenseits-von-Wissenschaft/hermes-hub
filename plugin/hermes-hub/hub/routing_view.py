@@ -84,6 +84,10 @@ def summary(status, workflow_id=None):
                 if isinstance(h, dict) and h.get('state') == 'pending']
     if handoffs:
         answer['pending_handoffs'] = [{k: v for k, v in h.items() if k != 'created_at'} for h in handoffs]
+    steers = [dict(s, created=_when(s.get('created_at'))) for s in status.get('steers') or []
+              if isinstance(s, dict) and s.get('state') == 'pending']
+    if steers:  # stops and restarts proposed from sessions (routing 1.27.0), waiting for the user's /routing steer
+        answer['pending_steers'] = [{k: v for k, v in s.items() if k != 'created_at'} for s in steers]
     if not running:
         answer['note'] = 'No routed work is running now.'
     return answer

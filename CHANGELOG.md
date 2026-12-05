@@ -3,6 +3,17 @@
 Installed in the author's Hermes: **0.8.0** (Dec 5). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
 on When I ask. No Hermes tools are switched on.
 
+## 0.9.0 (2026-12-05): steer routed steps from a session (needs agent-routing 1.27.0)
+
+- **`hermes_routing` `note`** (workflow_id, step_id, text): sent to routing's `session_note`, which gives it to the
+  step's agent at once (with its next tool result, or when it starts), marked as written by this session's agent,
+  not typed by you. You chose this on Dec 5.
+- **`stop` and `restart`** (with `text`: the note the new agent starts with, or for a stop why): proposals through
+  routing's `steer_propose`. The session is told to tell you the command; nothing happens until you type
+  `/routing steer <id>` in Hermes. `withdraw` takes `steer_id` as well as `handoff_id`.
+- **Status** lists pending stops and restarts (`pending_steers`), as it lists pending handoffs.
+- The prompt-hook block names the new actions. With an older agent-routing, the tool says these need 1.27.0.
+
 ## 0.8.0 (2026-12-04): OpenCode (step 6)
 
 - **OpenCode is the fourth harness** (`hermes hub setup opencode`). OpenCode has no command hooks, so setup writes

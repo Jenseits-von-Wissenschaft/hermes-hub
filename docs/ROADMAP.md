@@ -4,8 +4,11 @@ The hub is step 4 onward of "The settled plan" in agent-routing's
 [docs/ROADMAP.md](https://github.com/Jenseits-von-Wissenschaft/hermes-routing/blob/main/docs/ROADMAP.md) ("Next: the
 Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its stages and decisions continue here.
 
-## Status (2026-12-04)
+## Status (2026-12-05)
 
+- **HB3's last part built: steering (0.9.0 with routing 1.27.0), not installed.** A session's note reaches a routed
+  step at once, marked as its agent's; a stop or restart is a proposal the user confirms with `/routing steer <id>`
+  (the user's choice on Dec 5; "Steering from sessions" below). Qwen Code is set aside for now (the user, Dec 5).
 - **Step 6 started: OpenCode (0.8.0), installed and set up Dec 5.** One plugin file, which OpenCode loads by itself,
   gives the priors and adds the `hermes` server; the server goes by the session id OpenCode sends with each call.
   Checked live in a scratch project, then in the user's real OpenCode on When I ask (below, "Step 6: OpenCode").
@@ -48,7 +51,7 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 | --- | --- | --- |
 | **HB2. Priors in the user's own sessions** | `hermes-priors` and `hermes hub setup <harness>` with undo, for Codex CLI, Claude Code and Antigravity; no Hermes process involved | The user opens a session in each, and it knows them; undo restores the backups |
 | **HB3. The hub server** (started Dec 4, design below) | The gateway serves `hermes` to the user's sessions: recall on demand, the chosen Hermes tools per harness (round 10, 68), and with routing installed its status, updates, handoff and steering of routed steps. A settings page ("Hub") and `hermes hub`: harnesses, tool switches, priors preview, recent calls, off switch | A probe that hub calls never hold the gateway; a live check in one harness |
-| **Step 6. More harnesses** (started Dec 4) | OpenCode (a plugin: built in 0.8.0), then Qwen Code after its sign-in; Kimi Code set aside (the user, Dec 4) | One live session each |
+| **Step 6. More harnesses** (started Dec 4) | OpenCode (a plugin: built and installed in 0.8.0); Qwen Code set aside for now (the user, Dec 5); Kimi Code set aside (the user, Dec 4) | One live session each |
 | **HB4. Write-back** | After a week of use: a shared bank, banks per repository, or none | The user's decision |
 
 ## Decisions carried over (rounds 8–10)
@@ -288,7 +291,7 @@ in 0.52 s (no workflow running, the five that ended last, each step with its rou
 
 - **Steering.** Routing's `note`, `pause` and the like need the conversation that owns the workflow (a
   `ControllerCall` on its session). A hub call has none, so steering from a session would need routing to accept a
-  new kind of authority. Not started.
+  new kind of authority. Built on Dec 5 (0.9.0, routing 1.27.0): see "Steering from sessions" below.
 - **Handoff.** Routing's notices are injected as user messages that start a master turn (`notices.py`), so a
   harness agent's text must not take that path. `/routing start <text>` records a grant that releases without
   another approval, so a typed `/routing handoff <id>` built on it would release a plan written from a harness
@@ -307,6 +310,44 @@ Installed with routing 1.26.0 at 22:40 (one gateway restart; routing's ledger mo
 returned: `h-8b235da3` was pending, then withdrawn, 0.01 s each, $0.006. Routing recorded the session's harness and
 folder; the proposal was never shown in Hermes (withdrawn before any Hermes turn) and never started. `/routing
 handoff <id>` was not typed: starting one is the user's.
+
+## Steering from sessions (0.9.0 with routing 1.27.0, 2026-12-05)
+
+### The choice
+
+Routing's notes, stops and restarts were the user's typed `/routing` commands only (and the Agents panel), and an
+agent reads a note as the user's own ("follow them"). Offered on Dec 5:
+
+- every steer a proposal the user confirms;
+- notes straight to the step, stops and restarts proposed;
+- no steering from sessions.
+
+The user chose the second.
+
+### Built
+
+- **`note`** → routing's `session_note`. Routing keeps it with source `session` and a fixed text prefix
+  (`steering.SESSION_NOTE`, then which session: "a Claude Code session in ~/x, written by its agent, not typed by
+  the user"). Every reader sees that mark:
+  - at the start of an attempt, in a block of its own after the user's notes, which "come first";
+  - while a Hermes or harness agent works;
+  - in `hermes_notes`, the master's decision notice, `/routing agents` and the Agents panel ("Your Claude Code
+    session …, written by its agent").
+
+  The master is not woken by it: a harness agent's text never takes the notice path. A held, finished or ended
+  step takes no note.
+- **`stop` and `restart`** → routing's `steer_propose`.
+  - Routing checks that the user could stop or restart the step now (the typed command's checks, factored out as
+    `steering.stoppable`).
+  - It records the proposal (`steers`, ledger schema 12) and shows it once as context on the user's next Hermes
+    turn and in `/routing steer`.
+  - `/routing steer <id>` runs it as `/routing stop` or `/routing restart` would. The audit and the master's stop
+    notice name the proposal and say the user confirmed it, and a restart's note stays marked as the session
+    agent's.
+  - Proposals expire after 24 hours, since a stop is about the work as it is now.
+- Only calls with no Hermes conversation and not from a worker reach these actions, as for handoffs.
+- **Checks.** Routing: 438 tests (7 new: delivery to a Hermes worker with the mark, the start block, the decision
+  notice, stop and restart through `/routing steer`, refusals, Codex). Hub: 88 tests.
 
 ## Slice 4 design: whether a harness uses the hub (settled 2026-12-04)
 
