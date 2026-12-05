@@ -16,4 +16,4 @@ The master copy lives in hermes-hub (``plugin/hermes-hub/hub/harness_kit``). age
 Rules for this package: standard library and Hermes's own modules only, and never an import of the plugin that
 carries it (each carrying plugin's tests check both), so the same files can move between plugins unchanged.
 """
-VERSION = '0.4.0'  # 0.4.0: the proxy outlives a server restart, forwards _meta; 0.3.1: prompt hooks (PROMPT_EVENTS)
+VERSION = '0.4.1'  # 0.4.1: a backlog of 128; 0.4.0: the proxy outlives a server restart, forwards _meta

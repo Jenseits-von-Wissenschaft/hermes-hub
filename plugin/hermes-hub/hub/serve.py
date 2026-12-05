@@ -87,6 +87,7 @@ class HubBridge(kit.Bridge):
         self.find_process = find_process or sessions.harness_process
         self.known = {}  # peer pid -> (when, harness process)
         self.known_lock = threading.Lock()
+        self.finding = threading.Lock()  # one lookup at a time: a burst starts no crowd of `ps` in the gateway
 
     def _serve(self, conn):  # the kit's, with the caller's pid
         with conn:
@@ -116,10 +117,15 @@ class HubBridge(kit.Bridge):
             seen = self.known.get(pid)
             if seen and now - seen[0] < PROCESS_SECONDS:
                 return seen[1]
-        process = self.find_process(self.harness, pid)
-        with self.known_lock:
-            self.known = {k: v for k, v in self.known.items() if now - v[0] < PROCESS_SECONDS}
-            self.known[pid] = (now, process)
+        with self.finding:
+            with self.known_lock:  # found by another call while this one waited
+                seen = self.known.get(pid)
+                if seen and now - seen[0] < PROCESS_SECONDS:
+                    return seen[1]
+            process = self.find_process(self.harness, pid)
+            with self.known_lock:
+                self.known = {k: v for k, v in self.known.items() if now - v[0] < PROCESS_SECONDS}
+                self.known[pid] = (now, process)
         return process
 
     def on(self, request):

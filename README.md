@@ -5,10 +5,11 @@ Hermes in your own coding sessions. With the hub set up, a Codex CLI, Claude Cod
 from `SOUL.md`, your Hermes memory files (`USER.md`, `MEMORY.md`, as far as Hermes has them switched on) and a short
 Hindsight recall for the repository you work in and your prompt. They are read only.
 
-This is the hub's first stage (HB2 in [docs/ROADMAP.md](docs/ROADMAP.md)). The next stage (HB3) adds a `hermes` MCP
-server for your sessions: recall on demand, the Hermes tools you choose per harness and, with
-[agent-routing](https://github.com/Jenseits-von-Wissenschaft/hermes-routing) installed, its live updates and
-handoff. It also adds a settings page.
+Once you have turned the hub on in a session, the session also has the hub's MCP server, `hermes`, with
+`hermes_recall`: a search of your Hermes memory for any question. The Hermes gateway serves it, and it refuses
+calls from sessions you have not turned on. More tools follow in HB3 ([docs/ROADMAP.md](docs/ROADMAP.md)): the
+Hermes tools you choose per harness and, with [agent-routing](https://github.com/Jenseits-von-Wissenschaft/hermes-routing)
+installed, its live updates and handoff. A settings page follows as well.
 
 ## How it works
 

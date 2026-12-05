@@ -24,6 +24,7 @@ from . import rules
 
 PROXY = Path(__file__).with_name('proxy.py')
 SPEC_NAME = 'hermes-tools.json'
+BACKLOG = 128  # connections waiting to be accepted; past that a client's connect fails
 
 
 def definitions(names):
@@ -114,7 +115,7 @@ class Bridge:
         path = os.path.join(self.folder, 's')
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.listener.bind(path)
-        self.listener.listen(16)
+        self.listener.listen(BACKLOG)
         threading.Thread(target=self._accept, daemon=True).start()
         names = [t for t in self.tools if t != rules.CONNECTIONS] + (
             [t['name'] for t in rules.CONNECTION_TOOLS] if rules.CONNECTIONS in self.tools else [])

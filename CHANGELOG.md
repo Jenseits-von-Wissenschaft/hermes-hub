@@ -1,6 +1,33 @@
 # Changelog
 
-Installed in the author's Hermes: **0.2.0** (Dec 4), set up in ask mode for Codex CLI, Claude Code and Antigravity.
+Installed in the author's Hermes: **0.3.0** (Dec 4), set up in ask mode for Codex CLI, Claude Code and Antigravity.
+
+## 0.3.0 (2026-12-04): the hub's tools, for the sessions you turned on (HB3, slice 1)
+
+- **The `hermes` MCP server in each harness.** Setup adds it next to the hooks:
+  - Claude Code and Antigravity: the hub's plugin carries it.
+  - Codex CLI: a marked block in `config.toml`, which undo takes out.
+
+  It is `bin/hermes-tools`, the kit's proxy, reading its spec from a stable path under
+  `plugin-data/hermes-hub/serve/<harness>/`.
+- **The server in the gateway** (`hub/serve.py`, `hub/runtime.py`). It starts when the plugin loads in the gateway
+  (never in the CLI or a Kanban worker) and stops on unload. Each harness has one server and its own token.
+- **The first tool, `hermes_recall`:** a Hindsight search for a question. It is read only and runs no model.
+- **On request.** A call is answered only for a session the user turned on:
+  - The server reads the caller's pid from the socket, finds the harness process it runs under, and looks that up
+    among the sessions that are on. The prompt hook now records that process.
+  - Antigravity's conversation id counts too.
+  - Always mode turns every new session on.
+- **Never holds the gateway.** Calls run on their own threads, at most 4 at once. A call past that is refused at
+  once, and nothing runs on the gateway's event loop.
+- **Off switch.** `serving`, in Settings → Plugins or `hermes plugins config hermes-hub`. It is read on each call.
+- **Records.** Each call leaves one line: tool, ok, seconds and size, never arguments or results. `hermes hub` shows
+  whether the gateway serves the tools, and each harness's last call.
+- **Setup fixes.**
+  - A file that a newer hub changes gets its own backup before the change.
+  - Backups never share a folder.
+- **`harness_kit` 0.4.0.** The proxy outlives a server restart: it reads the spec again and retries once. It
+  forwards `_meta`, and a missing spec gives it no tools rather than a failed server.
 
 ## 0.2.0 (2026-12-04): Hermes only when you ask for it
 

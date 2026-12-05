@@ -48,7 +48,7 @@ def _imports(path):
 
 
 def test_the_kit_imports_nothing_from_the_plugin_that_carries_it():
-    assert VERSION == '0.4.0' and {'rules', 'server', 'proxy', 'context', 'places', 'priors', 'redact'} <= MODULES
+    assert VERSION == '0.4.1' and {'rules', 'server', 'proxy', 'context', 'places', 'priors', 'redact'} <= MODULES
     for path in KIT.glob('*.py'):
         for level, module, names in _imports(path):
             assert level <= 1, f'{path.name} reaches outside harness_kit: {"." * level}{module}'
