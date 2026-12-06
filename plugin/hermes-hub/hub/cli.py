@@ -22,7 +22,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import VERSION, harnesses, priors_cli, runtime, serve, sessions, switches, use
+from . import VERSION, harnesses, priors_cli, runtime, serve, sessions, switches, use, writeback
 from .harness_kit import context, priors
 
 
@@ -157,9 +157,24 @@ def tools_text(places, ctx):
                 toolset = row['toolset']
                 lines.append(f"  {toolset or '(no toolset)'}")
             lines.append(f"    {row['name']}: {row['summary']}")
-    lines += ['', 'Never served: shell, files, code, subagents, memory writes, skills, scheduled jobs, sending and '
-                  'approvals.', 'Switch: hermes hub tools <harness> on|off <name> ... (also Settings → Plugins → '
+    lines += ['', 'Never served: shell, files, code, subagents, memory writes (other than hermes_save, when you ask), '
+                  'skills, scheduled jobs, sending and approvals.', 'Switch: hermes hub tools <harness> on|off <name> ... (also Settings → Plugins → '
                   'hermes-hub). Takes effect on the next call; no restart.']
+    return '\n'.join(lines)
+
+
+def saved_text(places):
+    """HB4: the hub sessions saved to Hermes's memory so far, newest first (never their text)."""
+    rows = writeback.saved(places.home, limit=50)
+    if not rows:
+        return ('No hub session is saved yet. Sessions where you turn the hub on ("use my Hermes hub") are saved to '
+                'Hindsight every few minutes while they run.')
+    lines = ['Saved to Hermes (Hindsight), newest first:']
+    for row in rows:
+        problem = f"; last try: {row['problem']}" if row.get('problem') else ''
+        lines.append(f"- {row['session']} ({harnesses.LABELS.get(row['harness'], row['harness'])}, {row['cwd']}): "
+                     f"{row['messages']} messages, {_ago(row['at'])}{problem}")
+    lines.append('hermes hub forget <session> deletes one and saves nothing more of it.')
     return '\n'.join(lines)
 
 
@@ -273,6 +288,17 @@ def run(args, places=None, ctx=None):
                 if mode and ctx is not None:  # the setting too, or the gateway would copy the old one back
                     ctx.set_config(use.key(report['harness']), report['mode'])
                 print(report_text(report))
+        elif action == 'saved':
+            print(saved_text(places))
+        elif action == 'forget':
+            session = getattr(args, 'harness', None)
+            if not session or session not in writeback.load_state(places.home)['sessions']:
+                print('usage: hermes hub forget <session>, a session from hermes hub saved')
+                return 2
+            problem = writeback.forget(places.home, session)
+            print(f'Not forgotten: {problem}.' if problem else f'Forgot {session}: its saved conversation is deleted, '
+                  'and nothing more of it is saved.')
+            return 1 if problem else 0
         elif action == 'use':
             harness = getattr(args, 'harness', None)
             if not harness:
@@ -307,9 +333,10 @@ def run(args, places=None, ctx=None):
 
 
 def setup_parser(parser):
-    parser.add_argument('action', nargs='?', choices=('status', 'priors', 'setup', 'undo', 'use', 'tools'),
-                        default='status')
-    parser.add_argument('harness', nargs='?', help='setup/undo/use/tools: codex-cli, claude-code, antigravity or opencode')
+    parser.add_argument('action', nargs='?', choices=('status', 'priors', 'setup', 'undo', 'use', 'tools', 'saved',
+                                                      'forget'), default='status')
+    parser.add_argument('harness', nargs='?', help='setup/undo/use/tools: codex-cli, claude-code, antigravity or '
+                        'opencode; forget: the session, as hermes hub saved lists it')
     parser.add_argument('rest', nargs='*', help='use: off|ask|always; tools: on|off, then tool, toolset or '
                         'connections names')
     parser.add_argument('--mode', choices=harnesses.MODES, help='setup: the choice to start with, ask (the default: '
@@ -322,4 +349,4 @@ def setup_parser(parser):
 
 def register_cli(ctx):
     ctx.register_cli_command(name='hub', help='Hermes in your own coding sessions: status, priors preview, setup, undo, '
-                             'use, tools', setup_fn=setup_parser, handler_fn=lambda args: run(args, ctx=ctx))
+                             'use, tools, saved, forget', setup_fn=setup_parser, handler_fn=lambda args: run(args, ctx=ctx))

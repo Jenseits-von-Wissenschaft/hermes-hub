@@ -31,7 +31,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import NAME, harnesses, routing_view, sessions, switches
+from . import NAME, harnesses, routing_view, sessions, switches, writeback
 from .harness_kit import priors, rules
 from .harness_kit import server as kit
 
@@ -54,7 +54,8 @@ INSTRUCTIONS = ("Hermes, the user's own agent, for this session, but only once t
                 "lists, describes and runs the Hermes tools the user switched on for this harness; hermes_routing "
                 "shows the user's routed work (agent-routing), what changed since this session last looked, "
                 "proposes work for routing that only the user can start, sends a note to a routed step, and "
-                "proposes stopping or restarting one, which only the user can confirm.")
+                "proposes stopping or restarting one, which only the user can confirm; hermes_save keeps a note in "
+                "Hermes's memory when the user asks for it.")
 NO_ROUTING = ('hermes: agent-routing is not installed in Hermes, so there is no routed work to show. The rest of '
               'the hub works without it.')
 APPROVAL = ("hermes: {name} needs the user's approval in Hermes, and the hub never asks for approvals, so it did not "
@@ -77,6 +78,62 @@ TOOL = {
         'name': {'type': 'string', 'description': 'the Hermes tool; leave it out to list the tools switched on'},
         'describe': {'type': 'boolean', 'description': "true: give the tool's description and arguments, run nothing"},
         'arguments': {'type': 'object', 'description': "the tool's arguments, as its description gives them"}}}}
+
+
+SAVE_WHERE = ('hindsight', 'memory', 'user')
+SAVE_TEXT = 2000
+SAVE = {
+    'description': ("Save something to the user's Hermes memory, only when the user asks you to (\"save this to "
+                    "Hermes\", \"keep this in my Hermes memory\"). where hindsight (the default): a note Hermes can "
+                    "recall later, tagged with this harness and project. where memory: an entry in Hermes's own notes "
+                    "(MEMORY.md: the environment, conventions, lessons). where user: an entry about the user "
+                    "(USER.md: who they are, their preferences). One fact per call, in plain words, never a secret; "
+                    "Hermes refuses entries over its limits or that look unsafe. This session's conversation is "
+                    "kept in Hindsight anyway; save only what the user wants remembered as such."),
+    'inputSchema': {'type': 'object', 'properties': {
+        'text': {'type': 'string', 'description': f'what to keep, as one plain fact (at most {SAVE_TEXT} characters)'},
+        'where': {'type': 'string', 'enum': list(SAVE_WHERE), 'description': 'hindsight (default), memory or user'}},
+        'required': ['text']}}
+
+
+def save_note(home, harness, session, cwd, text, where='hindsight', *, server=None, send=None, memory=None):
+    """One hermes_save: (answer text, failed)."""
+    text = ' '.join(str(text or '').split())
+    if not text:
+        return json.dumps({'error': 'hermes: nothing to save: text is empty'}), True
+    if len(text) > SAVE_TEXT:
+        return json.dumps({'error': f'hermes: at most {SAVE_TEXT} characters; save one fact per call'}), True
+    if where not in SAVE_WHERE:
+        return json.dumps({'error': f"hermes: where is one of {', '.join(SAVE_WHERE)}"}), True
+    masked = writeback.redact(text)
+    note = {'masked': True} if masked != text else {}
+    if where == 'hindsight':
+        server = server or priors.hindsight(home)
+        if server is None:
+            return json.dumps({'error': 'hermes: Hindsight is not the memory provider here, or its server is not local'}), True
+        label = harnesses.LABELS.get(harness, harness)
+        item = {'content': masked, 'document_id': writeback.document_id(session or f'{harness}:unknown') + '-notes',
+                'context': f'a note the user asked to keep, from their {label} session in {cwd}',
+                'tags': writeback.tags(harness, session or f'{harness}:unknown', cwd, 'kind:note'),
+                'update_mode': 'append', 'timestamp': writeback._iso(time.time())}
+        problem = (send or writeback.retain)(server, item)
+        if problem:
+            return json.dumps({'error': f'hermes: not saved: {problem}'}), True
+        return json.dumps({'saved': 'hindsight', **note}), False
+    if memory is None:
+        from tools.memory_tool import load_on_disk_store, memory_tool
+        memory = lambda target, content: memory_tool(action='add', target=target, content=content,
+                                                     store=load_on_disk_store())
+    with refusing_approvals():
+        answer = memory(where, masked)
+    try:
+        parsed = json.loads(answer)
+    except (TypeError, ValueError):
+        parsed = {'result': str(answer)[:1000]}
+    failed = isinstance(parsed, dict) and parsed.get('success') is False
+    if isinstance(parsed, dict):
+        parsed.update({'saved': None if failed else where, **note})
+    return json.dumps(parsed), failed
 
 
 ROUTING_ACTIONS = ('status', 'updates', 'handoff', 'note', 'stop', 'restart', 'withdraw')
@@ -208,13 +265,14 @@ class HubBridge(kit.Bridge):
     """The kit's Bridge with the session gate and the shared limit on calls running at once."""
 
     def __init__(self, home, harness, slots, *, gate=True, find_process=None, serving=None, switched=None,
-                 catalogue=None, routing=None, choice=None, **options):
+                 catalogue=None, routing=None, choice=None, save_options=None, **options):
         folder = serve_dir(home, harness)
         folder.mkdir(parents=True, exist_ok=True)
         super().__init__(f'hub-{harness}', [], folder, folder / CALLS, label='hermes', subject='session',
                          audience="the user's sessions", scope='this session', host='Hermes',
                          server_info='hermes-hub', prefix='hub-', call_prefix='hub', **options)
         self.home, self.harness, self.slots, self.gate = Path(home), harness, slots, gate
+        self.save_options = save_options or {}  # hermes_save's Hindsight and memory, in tests
         self.serving = serving or (lambda: True)
         self.switched = switched or (lambda: [])  # this harness's switches (switches.py)
         self.choice = choice or (lambda: 'ask')  # this harness's choice: off, ask or always (use.py)
@@ -345,6 +403,8 @@ class HubBridge(kit.Bridge):
                 return self.hermes_tool(arguments)
             if request.get('name') == 'hermes_routing':
                 return self.hermes_routing(arguments, request)
+            if request.get('name') == 'hermes_save':
+                return self.hermes_save(arguments, request)
             return super().answer(request)
         finally:
             self.slots.release()
@@ -362,6 +422,28 @@ class HubBridge(kit.Bridge):
         except Exception as exc:  # the tool failed: the harness sees why
             text = json.dumps({'error': f'{name or "hermes_tool"} failed: {type(exc).__name__}: {exc}'[:1000]})
         return self._record('hermes_tool', action, started, text, inner=name)
+
+    def hermes_save(self, arguments, request):
+        """(text, failed) for one hermes_save; recorded with where it saved, never what."""
+        started = time.time()
+        entry = self.caller_session(request)
+        where = str(arguments.get('where') or 'hindsight').strip().lower()
+        try:
+            text, failed = save_note(self.home, self.harness, self._meta_session(request) or self._session_key(request),
+                                     entry.get('cwd') or '', arguments.get('text'), where, **self.save_options)
+        except Exception as exc:
+            text, failed = json.dumps({'error': f'hermes_save failed: {type(exc).__name__}: {exc}'[:1000]}), True
+        self._record('hermes_save', where[:20], started, text)
+        return text, failed
+
+    def _session_key(self, request):
+        """The recorded session of the calling process, as sessions.json keys it, or None."""
+        if self.harness in META_ONLY:
+            return None
+        process = self.process_of(request.get('peer_pid'))
+        found = [key for key, entry in sessions.load(self.home).items()
+                 if entry.get('harness') == self.harness and process and entry.get('process') == process]
+        return found[-1] if found else None
 
     def _record(self, tool, action, started, text, inner=None):
         """(text, failed), after one call record: tool, action, ok, seconds, size; never arguments or answers."""
@@ -594,7 +676,8 @@ class Service:
                                choice=lambda harness=harness: self.choice(harness), **self.options,
                                local={'hermes_recall': recall_tool(self.home),
                                       'hermes_tool': {'definition': TOOL, 'run': _unreachable},
-                                      'hermes_routing': {'definition': ROUTING, 'run': _unreachable}})
+                                      'hermes_routing': {'definition': ROUTING, 'run': _unreachable},
+                                      'hermes_save': {'definition': SAVE, 'run': _unreachable}})
             _trim(bridge.evidence)
             bridge.start()
             self.bridges[harness] = bridge

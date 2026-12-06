@@ -80,6 +80,13 @@ async function hubData(refresh = false) {
   }
 }
 
+async function hubCommand(command) {
+  const sessionId = anySession()
+  if (!sessionId) throw new Error('Open a chat first: this page reaches the hub through it.')
+  const reply = await host.request('slash.exec', { session_id: sessionId, command })
+  return String(reply?.output ?? reply?.notice ?? '')
+}
+
 async function writeSettings(values) {
   const reply = await host.request('plugins.manage', { action: 'settings', key: ID, values })
   if (reply && reply.ok === false) throw new Error(reply.error || 'The setting was not saved.')
@@ -219,11 +226,36 @@ function Calls({ calls, labels }) {
   }) })
 }
 
+// HB4: the hub sessions kept in Hermes's memory (Hindsight). One switch, and each saved session with Forget, which
+// deletes its saved conversation and saves nothing more of it. Never the text itself.
+function Saved({ saving, labels, onSaving, onForget, forgetting }) {
+  if (!saving) return null
+  const rows = saving.saved || []
+  return h('div', { children: [
+    h('h3', { style: { margin: '18px 0 4px', fontSize: 15 }, children: 'Saved to Hermes' }),
+    h('div', { style: css.card, children: [
+      h('div', { style: { ...css.first, ...css.head }, children: [
+        h('div', { children: [h('div', { style: css.name, children: 'Save hub sessions to your Hermes memory' }),
+          h('div', { style: css.hint, children: saving.on
+            ? "Sessions where the hub is on are kept in Hindsight every few minutes: your messages and the agent's replies, without tool output or thinking, secrets masked."
+            : 'Off: nothing more is saved. What was saved stays until you forget it.' })] }),
+        h(Switch, { on: saving.on, label: 'Save hub sessions to your Hermes memory', onChange: onSaving })] }),
+      ...rows.map(row => h('div', { style: { ...css.head, borderTop: '1px solid var(--ui-stroke-tertiary, #e5e5e8)', padding: '8px 12px' }, children: [
+        h('div', { children: [
+          h('div', { style: css.name, children: `${labels[row.harness] || row.harness} · ${String(row.cwd || '').split('/').filter(Boolean).pop() || 'unknown folder'}` }),
+          h('div', { style: css.hint, children: `${row.messages} messages, ${ago(row.at)}${row.problem ? ` · last try: ${row.problem}` : ''}` })] }),
+        h('button', { type: 'button', style: { ...css.link, fontSize: 12.5 }, disabled: forgetting === row.session,
+          onClick: () => onForget(row), children: forgetting === row.session ? 'Forgetting…' : 'Forget' })] }, row.session)),
+      rows.length ? null : h('div', { style: { ...css.hint, padding: '8px 12px' }, children: 'No session saved yet.' })] })
+  ] })
+}
+
 function HubPage() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [changed, setChanged] = useState({})
   const [refreshing, setRefreshing] = useState(false)
+  const [forgetting, setForgetting] = useState('')
   const load = (refresh = false) => hubData(refresh).then(found => {
     setData(found)
     setError(refresh && found.refreshed === false ? 'Only the gateway can list its tools afresh; this shows its last list.' : '')
@@ -256,6 +288,19 @@ function HubPage() {
   const onTools = (row, tools) => save({ [settingKey('tools', row.harness)]: tools },
     d => ({ harnesses: d.harnesses.map(r => (r.harness === row.harness ? { ...r, tools } : r)) }))
   const onServing = on => save({ serving: on }, () => ({ serving: on }))
+  const onSaving = on => save({ writeback: on }, d => ({ writeback: { ...(d.writeback || {}), on } }))
+  const onForget = async row => {
+    setForgetting(row.session)
+    try {
+      const said = await hubCommand(`/hub forget ${row.session}`)
+      setError(/^Forgot /.test(said) ? '' : said)
+      await load()
+    } catch (e) {
+      setError(String(e?.message || e))
+    } finally {
+      setForgetting('')
+    }
+  }
   const labels = Object.fromEntries(data.harnesses.map(r => [r.harness, r.label]))
   const p = data.priors || {}
   return h('div', { style: css.page, children: [
@@ -275,6 +320,7 @@ function HubPage() {
     h('h3', { style: { margin: '18px 0 4px', fontSize: 15 }, children: 'What a session gets' }),
     h('div', { style: css.muted, children: `Working style ${(p.style_chars || 0).toLocaleString()} characters (SOUL.md), memory files ${(p.memory_chars || 0).toLocaleString()} (${(p.memory_files || []).join(', ') || 'none'}), Hindsight recall ${p.recall ? 'on' : 'off'}.` }),
     h('div', { style: css.hint, children: ['The full text for a folder: ', h('span', { style: css.code, children: 'hermes hub priors' }), ' in a terminal.'] }),
+    h(Saved, { saving: data.writeback, labels, onSaving, onForget, forgetting }),
     h('h3', { style: { margin: '18px 0 4px', fontSize: 15 }, children: 'Recent calls' }),
     h(Calls, { calls: data.calls, labels }),
     h('div', { style: { ...css.hint, marginTop: 6 }, children: 'Each call is recorded without its arguments or answer.' }),

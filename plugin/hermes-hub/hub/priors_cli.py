@@ -75,7 +75,8 @@ TOOLS = ('the read-only background below, and the MCP server `hermes`, where her
          'remembers, hermes_tool lists, describes and runs the Hermes tools the user switched on here, and '
          'hermes_routing shows their routed work if they use agent-routing, sends a note to a routed step when the '
          'user wants one, and proposes work for it, or a stop or restart of a step, that only the user can start or '
-         'confirm.\n\n')
+         'confirm; hermes_save keeps a note in Hermes\'s memory when the user asks for it. While the hub is on, '
+         'Hermes keeps this conversation in its memory (Hindsight) too.\n\n')
 ASKED = ('Hermes hub: the user asked for their Hermes hub in this message. It is on for the rest of this session: '
          + TOOLS)
 # OpenCode's plugin gives the kept text with every model call of the session, so it says nothing of "this message"

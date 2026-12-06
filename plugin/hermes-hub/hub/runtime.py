@@ -11,7 +11,8 @@ process; it gives up after ``WAIT_SECONDS``. One process starts the servers once
 are refused at once. The switches that say which Hermes tools each harness gets (``tools_<harness>``,
 ``switches.py``) are read on each call too, and so is each harness's choice (``use_<harness>``, ``use.py``: off, ask
 or always). The hooks cannot read config.yaml, so a ``Mirror`` copies the choices into ``use.json`` every few
-seconds. Whatever goes wrong here is logged and never stops the gateway or the plugin.
+seconds. HB4: the write-back sweep (``writeback.py``) runs here too. Whatever goes wrong here is logged and never
+stops the gateway or the plugin.
 """
 import json
 import logging
@@ -22,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import harnesses, serve, switches, use
+from . import harnesses, serve, switches, use, writeback
 from .harness_kit import context
 from .harness_kit import server as kit
 
@@ -214,6 +215,7 @@ def _start_now(ctx, home, started):
             _SERVICE = service
             started.append(service.stop)
             started.append(Mirror(home, setting).start().stop)
+            started.append(writeback.Sweeper(home, writeback.Settings(setting, choice)).start().stop)
             status_path(home).write_text(json.dumps({'pid': os.getpid(), 'at': round(time.time(), 3),
                                                      'harnesses': list(service.bridges)}))
             return service

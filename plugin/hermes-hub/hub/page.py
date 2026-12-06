@@ -8,7 +8,7 @@ lines of text. Never the priors' text, a call's arguments or its answer.
 import json
 import time
 
-from . import VERSION, harnesses, priors_cli, runtime, serve, sessions, switches, use
+from . import VERSION, harnesses, priors_cli, runtime, serve, sessions, switches, use, writeback
 from .harness_kit import priors
 
 RECENT_CALLS = 8
@@ -81,7 +81,14 @@ def data(places, ctx):
             'catalogue': found['tools'] if found else None, 'catalogue_at': found.get('at') if found else None,
             'calls': sorted(calls, key=lambda row: float(row.get('at') or 0))[-RECENT_CALLS:],
             'priors': {'style_chars': summary['style_chars'], 'memory_chars': summary['memory_chars'],
-                       'memory_files': summary['memory_files'], 'recall': summary['recall']}}
+                       'memory_files': summary['memory_files'], 'recall': summary['recall']},
+            'writeback': _writeback(home, ctx)}
+
+
+def _writeback(home, ctx):
+    """HB4: whether sessions are saved, for which harnesses, and the sessions saved so far (never their text)."""
+    found = writeback.Settings(lambda key: _setting(ctx, key, None))
+    return {'on': found.on(), 'harnesses': found.harnesses(), 'skip': found.skip(), 'saved': writeback.saved(home)}
 
 
 def text(places, ctx):
@@ -98,15 +105,25 @@ def text(places, ctx):
             line += f"; Hermes tools on: {', '.join(row['tools'])}"
         lines.append(line)
     lines.append('Change it on Settings → Hermes hub, or with hermes hub use <harness> off|ask|always.')
+    saving = found['writeback']
+    lines.append('Saving hub sessions to Hermes: ' + (f"on, {len(saving['saved'])} saved so far ("
+                                                     "/hub forget <session> deletes one)" if saving['on'] else 'off'))
     return '\n'.join(lines)
 
 
 def command(places_for, ctx):
-    """The ``/hub`` slash command's handler: ``/hub``, ``/hub json``, or ``/hub json refresh`` (the gateway lists the
-    tools it can serve afresh first: the page's Refresh list)."""
+    """The ``/hub`` slash command's handler: ``/hub``, ``/hub json``, ``/hub json refresh`` (the gateway lists the
+    tools it can serve afresh first: the page's Refresh list), or ``/hub forget <session>`` (HB4: delete what was
+    saved of one session, and save nothing more of it)."""
     def run(raw=''):
         places = places_for()
-        words = str(raw or '').strip().lower().split()
+        given = str(raw or '').strip().split()
+        if [w.lower() for w in given[:1]] == ['forget']:
+            if len(given) != 2 or given[1] not in writeback.load_state(places.home)['sessions']:
+                return 'Usage: /hub forget <session>, a session from /hub json (writeback.saved).'
+            problem = writeback.forget(places.home, given[1])
+            return f'Not forgotten: {problem}.' if problem else f'Forgot {given[1]}: its saved conversation is deleted.'
+        words = [w.lower() for w in given]
         if words[:1] == ['json']:
             refreshed = None
             if words[1:2] == ['refresh']:
@@ -126,4 +143,4 @@ def register(ctx):
     from .harness_kit import context
     ctx.register_command(name='hub', handler=command(lambda: harnesses.Places(context.hermes_home()), ctx),
                          description='Hermes hub: which coding harnesses use it, and their Hermes tools',
-                         args_hint='[json [refresh]]')
+                         args_hint='[json [refresh] | forget <session>]')

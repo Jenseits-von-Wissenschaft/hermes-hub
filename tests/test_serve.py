@@ -31,7 +31,7 @@ def test_a_session_that_is_not_on_is_refused_and_one_that_is_gets_recall(home):
                  (serve.serve_dir(home, 'claude-code') / serve.CALLS).read_text().splitlines()]
         assert [c.get('refused') for c in calls] == ['off-session', None] and 'release' not in json.dumps(calls)
         spec = proxy.read_spec(service.spec_path('claude-code'))
-        assert [t['name'] for t in spec['tools']] == ['hermes_recall', 'hermes_tool', 'hermes_routing']
+        assert [t['name'] for t in spec['tools']] == ['hermes_recall', 'hermes_tool', 'hermes_routing', 'hermes_save']
         assert spec['instructions'] == serve.INSTRUCTIONS
     finally:
         service.stop()

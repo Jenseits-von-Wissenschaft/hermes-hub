@@ -124,6 +124,8 @@ hermes hub setup <harness> [--dry-run] [--mode ask|always]
 hermes hub undo <harness>
 hermes hub use [<harness> off|ask|always]
 hermes hub tools [<harness> on|off <names>]
+hermes hub saved                           the sessions saved to Hermes's memory
+hermes hub forget <session>                delete one, and save nothing more of it
 /hub                                       in a Hermes chat: the same status (/hub json for the Hub page)
 ```
 
@@ -175,14 +177,30 @@ get nothing, since they carry their own priors.
 | `hermes_recall` | Searches your Hermes memory (Hindsight) for any question |
 | `hermes_tool` | Lists, describes and runs the Hermes tools switched on for this harness (settings `tools_<harness>`) |
 | `hermes_routing` | `status`, `updates`, `handoff`, `note`, `stop`, `restart`, `withdraw`, all through agent-routing's own `routing_workflow`, which decides and records each |
+| `hermes_save` | When you ask: one fact kept in Hindsight (default), `MEMORY.md` or `USER.md` (Hermes's memory tool, with its limits and scan) |
 
 - **Gate.** A call is answered only for a session the hub is on in: the server maps the caller's process (the
   socket's peer pid) to the harness session that asked for the hub (`sessions.json`); OpenCode names the session in
   each call. Otherwise, and under Off, it says why and refuses.
 - **Limits.** At most 4 calls run at once across all harnesses; another gets "busy" at once. Hermes runs each tool
   with its own hooks and rules, non-interactive, so a tool that needs an approval is refused.
-- **Never served,** whatever the lists say: Hermes's shell, files and code tools, subagents, memory writes, skills,
-  scheduled jobs, the browser and desktop control, and anything that sends.
+- **Never served,** whatever the lists say: Hermes's shell, files and code tools, subagents, memory writes (other
+  than `hermes_save`, when you ask), skills, scheduled jobs, the browser and desktop control, and anything that
+  sends.
+
+### Write-back (0.10.0)
+
+- **What.** Each session the hub is on in becomes one document in your Hindsight bank: your messages and the agent's
+  replies, no tool calls, tool output or thinking, secrets masked, each message clipped at 4,000 characters. Tagged
+  `source:harness`, `harness:<name>`, `repo:<folder>`, `session:<key>`.
+- **How.** Session-end hooks give 1–3 s (Claude Code, Codex CLI) or do not exist (Antigravity, OpenCode), so the
+  gateway sweeps instead: every 5 minutes it reads each recorded session's transcript (Claude Code's
+  `~/.claude/projects/…/<session>.jsonl`, Codex CLI's rollout, compressed or not, Antigravity's `transcript.jsonl`,
+  OpenCode's `opencode.db`) and appends what is new since its cursor (`update_mode: append`).
+- **Never.** Sessions recorded before write-back first ran, sessions turned off, harnesses on Off or not in
+  `writeback_harnesses`, folders in `writeback_skip`, routing's own folders.
+- **Forget.** The Hub page's Forget, `hermes hub forget <session>` or `/hub forget <session>` deletes the document and
+  saves nothing more of that session.
 - **The gateway only.** The servers start in the process that holds Hermes's live gateway runner and is the one
   `gateway.pid` names, never in a Kanban worker, the CLI or another process that loads plugins. Whatever goes wrong
   there is logged and never stops the gateway.
@@ -200,6 +218,7 @@ Under `~/.hermes/plugin-data/hermes-hub/`:
 | `priors.jsonl` | One line per priors block given: time, harness, size, recall count; never the text |
 | `serve/<harness>/calls.jsonl` | One line per call (the last 500): the tool, and for `hermes_tool` the Hermes tool it named; never arguments or answers |
 | `serve/status.json` | Which gateway process serves, since when, and for which harnesses |
+| `writeback.json` | Since when sessions are saved, and per session how many messages were sent, when, and the last problem; never the text |
 
 ### Setup and undo
 
@@ -215,13 +234,13 @@ Under `~/.hermes/plugin-data/hermes-hub/`:
 
 `plugins.entries.hermes-hub` in `config.yaml`, or Settings → Plugins → hermes-hub: `serving`; `use_codex_cli`,
 `use_claude_code`, `use_antigravity`, `use_opencode` (`off`, `ask`, `always`); `tools_codex_cli`,
-`tools_claude_code`, `tools_antigravity`, `tools_opencode` (lists of tools, toolsets or `connections`).
+`tools_claude_code`, `tools_antigravity`, `tools_opencode` (lists of tools, toolsets or `connections`);
+`writeback` (on by default), `writeback_harnesses` (all four by default), `writeback_skip` (folders).
 
 ### Status and what's next
 
-Codex CLI, Claude Code, Antigravity and OpenCode are supported. Next: whether sessions write back to Hermes's memory
-(a shared bank, one per repository, or none), decided after a week of use; more harnesses; later, choosing the
-harness and model that plans routed work. See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
+Codex CLI, Claude Code, Antigravity and OpenCode are supported, and hub sessions are kept in Hermes's memory
+(0.10.0, HB4). Next: more harnesses as they become usable. See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ### Development
 

@@ -6,7 +6,7 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-06)
 
-- **HB4 started: write-back design, round 13 asked Dec 6** (below). Nothing is built until the user answers.
+- **HB4 built (0.10.0, Dec 6).** The user answered round 13 the same day: hub sessions only, the conversation, the shared bank, and a save tool that may also write `MEMORY.md` and `USER.md`. Built and tested offline (100 tests); install and a live check wait for the user's word.
 - **HB3's last part installed Dec 5: steering (0.9.0 with routing 1.27.0), then 0.9.1.** 0.9.1 fixes a restart race:
   another process that loads every plugin wrote dead sockets into the specs; the servers now start only where
   Hermes's live gateway runner is. Checked live: a session's note and stop for an unknown workflow are refused by
@@ -111,6 +111,22 @@ Everything below was read without changing anything.
     apart; Hermes's chats see it only when asked); one separate `harness` bank.
 84. **Saving from a session on request.** Recommended: a hub tool that keeps a note in Hindsight when the user asks
     in the session, while `MEMORY.md` and `USER.md` stay unwritable. Alternatives: also those two files; no tool.
+
+### The user's answers (Dec 6)
+
+81 hub sessions only (recommended); 82 the conversation (recommended); 83 the shared bank, tagged (recommended); 84
+yes, and also the memory files: `hermes_save` may add an entry to `MEMORY.md` or `USER.md`, through Hermes's own
+memory tool (its limits, scan and approval setting).
+
+### Built (0.10.0)
+
+- `writeback.py`: the parsers per harness, the sweep (every 5 minutes, first after 60 s), the cursor per session in
+  `writeback.json`, `since` set by the first gateway with write-back, `forget`, `saved`. One Hindsight item per send,
+  `async`, `update_mode: append`, document `harness-<harness>-<session>`; notes go to `…-notes`.
+- `hermes_save` in the server, behind the same gate as the other tools; `/hub forget`, `hermes hub saved|forget`; the
+  Hub page's "Saved to Hermes"; settings `writeback`, `writeback_harnesses`, `writeback_skip`.
+- Checked offline: 100 tests. On the user's real transcripts, read only, counts only: the parsers found the user's
+  and the agent's messages in each harness, and dropped background-task notices and shell echoes.
 
 ## Decisions carried over (rounds 8–10)
 

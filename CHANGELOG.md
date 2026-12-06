@@ -3,6 +3,26 @@
 Installed in the author's Hermes: **0.9.1** (Dec 5, with agent-routing 1.27.0). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
 on When I ask. No Hermes tools are switched on.
 
+## 0.10.0 (2026-12-06): your hub sessions are kept in your Hermes memory (HB4)
+
+Your answers to round 13 (Dec 6): only sessions where the hub was on; the conversation itself; the shared bank,
+tagged; and a tool that saves on request, to Hindsight or to Hermes's memory files.
+
+- **Hub sessions are saved to Hindsight.** A session where you said "use my Hermes hub" (or whose harness is on
+  Always) is kept in your Hermes memory as one document: your messages and the agent's replies, without tool calls,
+  tool output or thinking, with secret-looking text masked. The gateway reads each session where its harness keeps
+  it, every 5 minutes, and appends what is new, so a session that is killed is still kept up to its last turn.
+  Hindsight pulls the facts out, as it does for Hermes's own chats, and Hermes's chats and the session priors can
+  recall them. Each document is tagged `source:harness`, `harness:<name>`, `repo:<folder>` and `session:<key>`.
+- **Never saved:** sessions from before 0.10.0 first ran, a session you turned off ("stop using my Hermes hub"), a
+  harness on Off or left out of `writeback_harnesses`, folders in `writeback_skip`, and routed steps.
+- **`hermes_save`.** When you ask a session to save something to Hermes, it keeps one fact: a note in Hindsight (the
+  default), an entry in `MEMORY.md`, or one about you in `USER.md`. Hermes's own memory tool writes the files, with
+  its limits, its safety scan and its approval setting.
+- **See and forget.** The Hub page has a "Saved to Hermes" section: a switch, and each saved session with Forget,
+  which deletes its document and saves nothing more of it. Also `hermes hub saved`, `hermes hub forget <session>`
+  and `/hub forget <session>`. New settings: `writeback`, `writeback_harnesses`, `writeback_skip`.
+
 ## 0.9.1 (2026-12-05): the servers start in the gateway process only
 
 - **Fixed: after a gateway restart, sessions could get "Hermes did not answer (Connection refused)".** Another
