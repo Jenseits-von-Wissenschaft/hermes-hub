@@ -1,6 +1,6 @@
 # Changelog
 
-Installed in the author's Hermes: **0.9.1** (Dec 5, with agent-routing 1.27.0). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
+Installed in the author's Hermes: **0.10.0** (Dec 6, with agent-routing 1.32.3). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
 on When I ask. No Hermes tools are switched on.
 
 ## 0.10.0 (2026-12-06): your hub sessions are kept in your Hermes memory (HB4)

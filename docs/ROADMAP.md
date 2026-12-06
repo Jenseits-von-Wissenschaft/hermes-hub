@@ -6,7 +6,7 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 
 ## Status (2026-12-06)
 
-- **HB4 built (0.10.0, Dec 6).** The user answered round 13 the same day: hub sessions only, the conversation, the shared bank, and a save tool that may also write `MEMORY.md` and `USER.md`. Built and tested offline (100 tests); install and a live check wait for the user's word.
+- **HB4 built (0.10.0, Dec 6).** The user answered round 13 the same day: hub sessions only, the conversation, the shared bank, and a save tool that may also write `MEMORY.md` and `USER.md`. Installed and checked live Dec 6 at the user's word (below).
 - **HB3's last part installed Dec 5: steering (0.9.0 with routing 1.27.0), then 0.9.1.** 0.9.1 fixes a restart race:
   another process that loads every plugin wrote dead sockets into the specs; the servers now start only where
   Hermes's live gateway runner is. Checked live: a session's note and stop for an unknown workflow are refused by
@@ -127,6 +127,18 @@ memory tool (its limits, scan and approval setting).
   Hub page's "Saved to Hermes"; settings `writeback`, `writeback_harnesses`, `writeback_skip`.
 - Checked offline: 100 tests. On the user's real transcripts, read only, counts only: the parsers found the user's
   and the agent's messages in each harness, and dropped background-task notices and shell echoes.
+
+### Installed and checked live (Dec 6, Claude Code, Haiku, the user's real setup)
+
+- Installed with routing 1.32.3 (backup `hermes-hub-20261206T231518Z`); the gateway came up at 18:20. The first
+  sweep found the 3 sessions recorded before it and wrote none of them (`since`).
+- `claude -p --model haiku` in a scratch folder: "use my Hermes hub", then `hermes_save` once to Hindsight. The call
+  answered in 0.03 s; the note document `harness-claude-code-<session>-notes` carried the harness, `kind:note`,
+  folder and session tags. $0.006.
+- The 18:26 sweep appended the session's conversation (2 messages: the prompt and the reply, the tool call left out)
+  to `harness-claude-code-<session>`, tagged `source:harness`; Hindsight extracted one memory from it.
+- `hermes hub saved` listed it; `hermes hub forget` deleted the document (404 after) and marked it never to be
+  written again; the note document was deleted by hand. Nothing of the check is left in Hindsight.
 
 ## Decisions carried over (rounds 8–10)
 
