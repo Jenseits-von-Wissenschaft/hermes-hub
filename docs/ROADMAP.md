@@ -4,8 +4,9 @@ The hub is step 4 onward of "The settled plan" in agent-routing's
 [docs/ROADMAP.md](https://github.com/Jenseits-von-Wissenschaft/hermes-routing/blob/main/docs/ROADMAP.md) ("Next: the
 Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its stages and decisions continue here.
 
-## Status (2026-12-05)
+## Status (2026-12-06)
 
+- **HB4 started: write-back design, round 13 asked Dec 6** (below). Nothing is built until the user answers.
 - **HB3's last part installed Dec 5: steering (0.9.0 with routing 1.27.0), then 0.9.1.** 0.9.1 fixes a restart race:
   another process that loads every plugin wrote dead sockets into the specs; the servers now start only where
   Hermes's live gateway runner is. Checked live: a session's note and stop for an unknown workflow are refused by
@@ -56,6 +57,60 @@ Hermes hub"). Rounds 8–10 settled it with the user on Dec 2–4, 2026. Its sta
 | **HB3. The hub server** (started Dec 4, design below) | The gateway serves `hermes` to the user's sessions: recall on demand, the chosen Hermes tools per harness (round 10, 68), and with routing installed its status, updates, handoff and steering of routed steps. A settings page ("Hub") and `hermes hub`: harnesses, tool switches, priors preview, recent calls, off switch | A probe that hub calls never hold the gateway; a live check in one harness |
 | **Step 6. More harnesses** (started Dec 4) | OpenCode (a plugin: built and installed in 0.8.0); Qwen Code set aside for now (the user, Dec 5); Kimi Code set aside (the user, Dec 4) | One live session each |
 | **HB4. Write-back** | After a week of use: a shared bank, banks per repository, or none. Its other part, a routed step's questions to the master, is routing's (1.28.0, built Dec 5) | The user's decision, about Dec 11 |
+
+## HB4 design: write-back (round 13, asked 2026-12-06)
+
+The user said "move to the next stage for Hub" on Dec 6, five days before the planned decision (about Dec 11).
+Everything below was read without changing anything.
+
+### Facts
+
+- **Use so far.** 16 session starts got the priors, all on Dec 4–5 and nearly all of them setup checks; none since
+  Dec 5, 05:07. All four harnesses are on When I ask. `sessions.json` already records each session that turned the
+  hub on (harness, session id, folder).
+- **Hindsight.** One bank, `hermes` (42 documents). Hermes keeps each chat as one document named by the session id,
+  tagged `session:<id>` and `source:hermes-chat`, and updates it every 3 turns; Hindsight pulls facts out of it.
+  Extraction runs on GPT 6.1 Terra through the ChatGPT subscription (`~/.hindsight/run.sh`): no charge per call, but
+  it counts against the subscription. Routed steps are never retained (`retain_kanban: false`).
+- **Session-end hooks are too short or missing.**
+  - Claude Code 2.1.332: `SessionEnd` has 1.5 s in all, and a plugin's own timeout does not raise it. `Stop` (each
+    turn) can run in the background (`async: true`).
+  - Codex CLI 0.171.0: `SessionEnd` has 1–3 s and runs only on a normal close, an archive or 30 minutes idle. `Stop`
+    can run in the background but is cancelled when the session ends. A changed hook needs trust again in `/hooks`.
+  - Antigravity CLI 1.5.24: no session-end event. `Stop` (each turn) runs synchronously, 30 s at most.
+  - OpenCode 2.0.32: no session-end event. A plugin gets turn-end events (`session.execution.succeeded` …) on a
+    stream that drops events when it lags. Sessions live in a background service.
+  - Behaviour on a kill or crash is unverified in all four.
+- **Transcripts are readable where they lie.**
+  - Claude Code: `~/.claude/projects/<folder>/<session>.jsonl`.
+  - Codex CLI: `~/.codex/sessions/…/rollout-…jsonl`; most are compressed `.jsonl.zst`, which the gateway's Python
+    3.14 reads (`compression.zstd`).
+  - Antigravity: `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`.
+  - OpenCode: `~/.local/share/opencode/opencode.db`, table `session_message`.
+  Each separates the user's messages and the agent's text from tool calls, tool output and thinking.
+
+### What follows for the design
+
+- **A sweep in the gateway, not session-end hooks.** The hub already runs in the gateway. Every few minutes it reads
+  the new part of each recorded session's transcript (a cursor per session) and updates that session's document. It
+  needs no new hook and no new trust in Codex, and a session that is killed is still saved up to its last turn.
+- **Safeguards in any option.** Lines that look like keys or tokens are dropped before anything is sent. Folders the
+  user lists are skipped. Routed steps are never written back. The Hub page gets an off switch per harness and
+  "forget this session", which deletes its document. Nothing is written for a harness on Off.
+
+### Questions (round 13)
+
+81. **Which sessions.** Recommended: only sessions where the hub was on (the user said "use my Hermes hub" there, or
+    the harness is on Always), which matches "on request". Alternatives: every session in a harness that is not
+    Off; only when the user says so in the session; none yet (wait for about Dec 11).
+82. **What is kept.** Recommended: the user's messages and the agent's replies, without tool output or thinking, as
+    one document per session, updated as it goes, so that Hindsight pulls the facts out as it does for Hermes's own
+    chats. Alternative: a short summary per session written by a cheap model (one more model call per session).
+83. **Where.** Recommended: the shared `hermes` bank, tagged `source:harness`, `harness:<name>` and `repo:<folder>`,
+    so that Hermes's chats and the priors recall it, and a tag removes it. Alternatives: a bank per repository (kept
+    apart; Hermes's chats see it only when asked); one separate `harness` bank.
+84. **Saving from a session on request.** Recommended: a hub tool that keeps a note in Hindsight when the user asks
+    in the session, while `MEMORY.md` and `USER.md` stay unwritable. Alternatives: also those two files; no tool.
 
 ## Decisions carried over (rounds 8–10)
 
