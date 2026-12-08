@@ -1,6 +1,6 @@
 # Changelog
 
-Installed in the author's Hermes: **0.10.0** (Dec 6, with agent-routing 1.32.3). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
+Installed in the author's Hermes: **0.11.0** (Dec 7, with agent-routing 1.34.0). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
 on When I ask. No Hermes tools are switched on.
 
 ## 0.11.0 (2026-12-07): turning the hub on no longer waits for the recall
