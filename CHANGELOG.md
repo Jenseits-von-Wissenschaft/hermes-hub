@@ -3,6 +3,17 @@
 Installed in the author's Hermes: **0.10.0** (Dec 6, with agent-routing 1.32.3). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
 on When I ask. No Hermes tools are switched on.
 
+## 0.11.0 (2026-12-07): turning the hub on no longer waits for the recall
+
+- **"use my Hermes hub" answers at once.** Turning the hub on gave the memory files only after a Hindsight recall of
+  up to 4 seconds, and about half the time the recall ran out of those 4 seconds and gave nothing. Now the files
+  come at once and the recall runs in the background, with more time; what it finds comes with your next message in
+  that session (Claude Code, Codex CLI, Antigravity). A context that is cleared or compacted gets the same. OpenCode
+  and the setup check wait for the recall as before. Asking again in a session still recalls for that message.
+- **One-command install for anyone:** `scripts/install.sh` checks Python, Hermes and its version, shows the plan,
+  asks, installs with backups, offers the gateway restart, then offers to set up each coding harness it finds, one
+  question each (`--mode always`, `--no-harnesses`). `--rollback DIR` undoes an install.
+
 ## 0.10.0 (2026-12-06): your hub sessions are kept in your Hermes memory (HB4)
 
 Your answers to round 13 (Dec 6): only sessions where the hub was on; the conversation itself; the shared bank,

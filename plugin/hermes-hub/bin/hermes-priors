@@ -2,13 +2,15 @@
 # hermes-priors: the Hermes priors for a harness session (hub/priors_cli.py). Harness hooks run it.
 # It picks a python3 that exists (Hermes's own, then PATH, then the system's) and never fails the session.
 # A prompt hook (--event prompt) runs on every prompt, so a prompt that does not mention "my hermes" ends here,
-# before Python starts (priors_cli.ASK decides the rest). Antigravity always gets a JSON object back.
+# before Python starts (priors_cli.ASK decides the rest), unless a background recall waits for a session's next
+# prompt. Antigravity always gets a JSON object back.
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit 0
-harness= event=session previous=
+harness= event=session previous= home_arg=
 for arg in "$@"; do
     case "$previous" in
         --harness) harness=$arg ;;
         --event) event=$arg ;;
+        --home) home_arg=$arg ;;
     esac
     previous=$arg
 done
@@ -18,10 +20,17 @@ nothing() {
 }
 input=
 [ -t 0 ] || input=$(cat 2>/dev/null)
-if [ "$event" = prompt ] && ! printf '%s' "$input" | grep -qiE 'my[[:space:]]+hermes'; then
-    nothing
-fi
 hermes_home=${HERMES_HOME:-$HOME/.hermes}
+if [ "$event" = prompt ] && ! printf '%s' "$input" | grep -qiE 'my[[:space:]]+hermes'; then
+    # ...unless a recall started when a session turned its hub on has finished: it comes with that session's next
+    # prompt (priors_cli.take_later), so Python looks while one waits.
+    later="${home_arg:-$hermes_home}/plugin-data/hermes-hub/later"
+    found=
+    for item in "$later"/*.json; do
+        [ -e "$item" ] && found=1 && break
+    done
+    [ -n "$found" ] || nothing
+fi
 for python in "$hermes_home/hermes-agent/venv/bin/python" "$(command -v python3 2>/dev/null)" /usr/bin/python3; do
     if [ -n "$python" ] && [ -x "$python" ]; then
         output=$(printf '%s' "$input" | "$python" -I "$here/hub/priors_cli.py" "$@" 2>/dev/null)

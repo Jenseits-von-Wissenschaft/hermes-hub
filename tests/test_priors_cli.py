@@ -113,6 +113,45 @@ def test_asking_turns_the_hub_on_for_the_session_then_recalls_for_each_new_ask(h
     assert 'The user prefers small steps.' in text and 'turned_on' not in line and line['recalled'] == 1
 
 
+def test_turning_the_hub_on_gives_the_files_at_once_and_the_recall_with_the_next_prompt(home):
+    seen, started = [], []
+
+    def later(home_, key, focus):  # start_later's process, run here
+        started.append((key, focus))
+        priors_cli.recall_later(home_, key, focus, recaller=_recaller(seen))
+    payload = {'session_id': 's9', 'cwd': '/tmp/proj', 'prompt': 'use my Hermes hub to plan the release'}
+    output, line = priors_cli.prompt('claude-code', payload, home=home, recaller=_recaller(seen), environ={},
+                                     later=later)
+    text = output['hookSpecificOutput']['additionalContext']
+    assert 'Prefer short answers' in text and text.endswith(priors_cli.RECALLING), 'the files now'
+    assert 'The user prefers small steps.' not in text and line['later'] and line['turned_on']
+    assert started == [('claude-code:s9', 'work in the folder proj; use my Hermes hub to plan the release')]
+    assert priors_cli.prompt('claude-code', dict(payload, session_id='other', prompt='go on'), home=home,
+                             environ={}) == (None, None), "another session's recall is not its own"
+    output, line = priors_cli.prompt('claude-code', dict(payload, prompt='go on'), home=home, environ={})
+    text = output['hookSpecificOutput']['additionalContext']
+    assert text.startswith(priors_cli.LATER) and 'The user prefers small steps.' in text and line['later']
+    assert priors_cli.prompt('claude-code', dict(payload, prompt='and then?'), home=home, environ={}) == (None, None)
+    assert not list(priors_cli.later_dir(home).glob('*'))
+
+
+def test_a_recall_nobody_picked_up_is_dropped_after_an_hour(home):
+    priors_cli.recall_later(home, 'codex-cli:old', 'x', recaller=_recaller([]))
+    assert priors_cli.take_later(home, 'codex-cli:else', now=__import__('time').time() + 3601) is None
+    assert not list(priors_cli.later_dir(home).glob('*'))
+
+
+def test_start_later_runs_the_recall_in_a_process_of_its_own(home):
+    import time
+    priors_cli.start_later(home, 'codex-cli:bg', 'work in the folder proj')
+    deadline = time.time() + 20
+    while time.time() < deadline and not list(priors_cli.later_dir(home).glob('*.json')):
+        time.sleep(0.1)
+    found = priors_cli.take_later(home, 'codex-cli:bg')
+    assert found is not None and found['key'] == 'codex-cli:bg', 'written by the detached process'
+    assert not list(priors_cli.later_dir(home).glob('*.pending'))
+
+
 def test_antigravity_answers_on_a_turns_first_model_call_only(home):
     payload = {'conversationId': 'c1', 'workspacePaths': ['/tmp/proj'], 'lastUserInput': 'use my hermes hub please',
                'invocationNum': 2}
@@ -163,6 +202,11 @@ def test_the_launcher_screens_prompts_and_antigravity_always_gets_json(home, tmp
                    home, tmp_path)
     assert json.loads(done.stdout)['hookSpecificOutput']['hookEventName'] == 'UserPromptSubmit'
     assert [r.get('turned_on') for r in priors_cli.recent(home)] == [True]  # the screened prompts left no line
+    priors_cli.recall_later(home, 'claude-code:z', 'x', recaller=_recaller([]))  # a finished background recall
+    done = _launch(['--harness', 'claude-code', *ask], {'session_id': 'z', 'prompt': 'fix the tests'}, home, tmp_path)
+    assert 'The user prefers small steps.' in json.loads(done.stdout)['hookSpecificOutput']['additionalContext']
+    done = _launch(['--harness', 'claude-code', *ask], {'session_id': 'z', 'prompt': 'next'}, home, tmp_path)
+    assert done.stdout == '', 'given once'
 
 
 def test_the_harness_process_is_the_nearest_ancestor_named_like_the_harness(monkeypatch):

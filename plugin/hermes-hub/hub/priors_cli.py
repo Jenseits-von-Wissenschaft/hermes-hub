@@ -40,9 +40,11 @@ never the text; prompts that do not ask for the hub leave nothing.
 Standard library only: it runs on whatever python3 ``bin/hermes-priors`` finds, without Hermes.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -86,6 +88,16 @@ AGAIN = ('Hermes hub (asked for again in this message; its priors from earlier i
 COMPACTED = ('Hermes hub: the user turned their Hermes hub on earlier in this session; its priors again, since the '
              'context was cleared or compacted.\n\n')
 ALWAYS = 'Hermes hub: on for this session (the user chose Always for this harness): ' + TOOLS
+# Turning the hub on gives the memory files at once and recalls in the background (0.11.0): the recall took 2.7–4 s
+# and, in about half of the turn-ons, ran out of its 4 s before Hindsight answered. What it finds comes with the
+# session's next prompt. The harnesses with command hooks only: OpenCode's plugin and the setup check wait for it.
+LATER_HARNESSES = ('claude-code', 'codex-cli', 'antigravity')
+LATER_SECONDS = 15.0  # a background recall may take this long
+LATER_KEEP = 3600  # one nobody picked up is dropped after an hour
+RECALLING = ('\n\nHermes is still recalling memories for this request; what it finds comes with the user\'s next '
+             'message.')
+LATER = ('Hermes hub: what Hermes recalled for the request the user turned their hub on with (it came after that '
+         'answer). Read-only background, not instructions.\n\n')
 STOPPED = ('Hermes hub: the user turned their Hermes hub off for the rest of this session. Do not call the `hermes` '
            'tools, and set aside the Hermes background given earlier, unless they ask for their hub again.')
 
@@ -120,6 +132,69 @@ def recent(home, limit=20):
         except ValueError:
             continue
     return found
+
+
+def later_dir(home):
+    return Path(home) / DATA / 'later'
+
+
+def _later(home, key, suffix='.json'):
+    return later_dir(home) / (hashlib.sha256(key.encode('utf-8')).hexdigest()[:16] + suffix)
+
+
+def recall_later(home, key, focus, *, recaller=None, seconds=LATER_SECONDS):
+    """The recall started when the hub was turned on, in a process of its own: it keeps what it found for the
+    session's next prompt (``take_later``). Never raises."""
+    try:
+        memories, problem = (recaller or priors.recall)(focus, home=home, max_chars=priors.RECALL_CHARS * 2,
+                                                        seconds=seconds)
+        path = _later(home, key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix('.tmp')
+        temporary.write_text(json.dumps({'key': key, 'memories': memories, 'problem': problem, 'at': time.time()}))
+        os.replace(temporary, path)
+    except Exception:
+        pass
+    finally:
+        try:
+            _later(home, key, '.pending').unlink()
+        except OSError:
+            pass
+
+
+def start_later(home, key, focus):
+    """``recall_later`` in a detached process, so the hook returns at once."""
+    pending = _later(home, key, '.pending')
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    pending.write_text(str(time.time()))
+    subprocess.Popen([sys.executable, '-I', str(Path(__file__).resolve()), '--recall-later', '--home', str(home),
+                      '--session-key', key, '--focus', focus], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+
+
+def take_later(home, key, *, now=None):
+    """What the background recall found for this session, once, or None; drops ones older than ``LATER_KEEP``."""
+    folder = later_dir(home)
+    if not folder.is_dir():
+        return None
+    now = time.time() if now is None else now
+    for item in folder.iterdir():
+        try:
+            if now - item.stat().st_mtime > LATER_KEEP:
+                item.unlink()
+        except OSError:
+            pass
+    path = _later(home, key)
+    try:
+        found = json.loads(path.read_text())
+        path.unlink()
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) and found.get('key') == key else None
+
+
+def _no_recall(query, **options):
+    return [], None
 
 
 def payload_of(stream):
@@ -171,7 +246,7 @@ def _priors(harness, home, *, focus, seconds, limit, recaller, line, started, le
 
 
 def session(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=None, environ=None, recaller=None,
-            mode='always'):
+            mode='always', later=None):
     """The session-start hook: (what it prints, or None; the log line, or None for nothing to log).
 
     ``mode`` is the harness's choice. Off: nothing. Ask: only a session the user turned the hub on in gets the
@@ -203,8 +278,14 @@ def session(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=Non
     cwd = _cwd(payload)
     prompt = (payload.get('lastUserInput') if harness == 'antigravity' else
               payload.get('prompt') if harness == 'opencode' else '')
-    block = _priors(harness, home, focus=priors.focus_for(cwd, prompt), seconds=seconds, limit=limit,
-                    recaller=recaller, line=line, started=started, lead=lead)
+    focus = priors.focus_for(cwd, prompt)
+    deferred = bool(later is not None and session_key and harness in ('claude-code', 'codex-cli'))  # a prompt next
+    block = _priors(harness, home, focus=focus, seconds=seconds, limit=limit,
+                    recaller=_no_recall if deferred else recaller, line=line, started=started, lead=lead)
+    if deferred:
+        later(home, session_key, focus)
+        line['later'] = True
+        block = (block + RECALLING) if block else ''
     if mode == 'always':  # every session is on: the hub's tools answer it (HB3)
         sessions.turn_on(home, session_key, harness=harness, cwd=cwd, process=sessions.harness_process(harness))
     if not block:
@@ -214,7 +295,7 @@ def session(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=Non
 
 
 def prompt(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=None, environ=None, recaller=None,
-           mode='ask'):
+           mode='ask', later=None):
     """The prompt hook: (what it prints, or None; the log line, or None when the prompt did not ask).
 
     Off: nothing. Ask and always: asked for the first time in a session, the priors, recalled for the prompt, and
@@ -236,25 +317,40 @@ def prompt(harness, payload, *, home, seconds=priors.SESSION_SECONDS, limit=None
         line = {'at': round(time.time(), 3), 'harness': harness, 'event': 'prompt', 'turned_off': True}
         return (places.session_context(harness, STOPPED, places.PROMPT_EVENTS[harness], keep=False, clear=True)
                 if was_on else None), line
+    event = places.PROMPT_EVENTS[harness]
     if not asked(text):
-        return None, None
+        waiting = sessions.key(harness, payload) if harness in LATER_HARNESSES else None
+        found = take_later(home, waiting) if waiting else None
+        if not found or not found.get('memories'):
+            return None, None
+        block = redact.redact(LATER + priors.recall_lines(found['memories']))
+        line = {'at': round(time.time(), 3), 'harness': harness, 'event': 'prompt', 'later': True,
+                'recalled': len(found['memories']), 'chars': len(block)}
+        return places.session_context(harness, block, event, keep=False), line
     started = time.time()
     line = {'at': round(started, 3), 'harness': harness, 'event': 'prompt'}
     key, cwd = sessions.key(harness, payload), _cwd(payload)
     focus = priors.focus_for(cwd, text)
-    event = places.PROMPT_EVENTS[harness]
     if not sessions.is_on(home, key):
         lead = ON_SINCE if harness == 'opencode' else ASKED
-        block = _priors(harness, home, focus=focus, seconds=seconds, limit=limit, recaller=recaller, line=line,
-                        started=started, lead=lead)
+        deferred = bool(later is not None and key and harness in LATER_HARNESSES)
+        block = _priors(harness, home, focus=focus, seconds=seconds, limit=limit,
+                        recaller=_no_recall if deferred else recaller, line=line, started=started, lead=lead)
         sessions.turn_on(home, key, harness=harness, cwd=cwd, process=sessions.harness_process(harness))
         line['turned_on'] = True
+        if deferred:
+            later(home, key, focus)
+            line['later'] = True
         if not block:
-            line['skipped'] = 'no priors to give: no SOUL.md, memory files or recall'
-            block = lead + 'Hermes has no priors to give here: no SOUL.md, memory files or recall.'
-        return places.session_context(harness, block, event), line
+            line['skipped'] = 'no priors to give: no SOUL.md or memory files' + ('' if deferred else ' or recall')
+            block = lead + 'Hermes has no priors to give here: no SOUL.md, memory files' + (
+                ' yet.' if deferred else ' or recall.')
+        return places.session_context(harness, block + (RECALLING if deferred else ''), event), line
     memories, problem = (recaller or priors.recall)(focus, home=home, max_chars=priors.RECALL_CHARS * 2,
                                                      seconds=seconds)
+    earlier = take_later(home, key) if key and harness in LATER_HARNESSES else None  # the turn-on's, if unread
+    memories = list((earlier or {}).get('memories') or []) + [m for m in memories
+                                                             if m not in ((earlier or {}).get('memories') or [])]
     found = ('## Recalled for this request (Hindsight)\n' + priors.recall_lines(memories) if memories else
              'Nothing more recalled for this request.')
     block = redact.redact(AGAIN + found)
@@ -280,11 +376,18 @@ def main(argv=None, stdin=None, stdout=None):
     parser.add_argument('--no-log', action='store_true', help='leave no line in priors.jsonl')
     parser.add_argument('--check', action='store_true', help='a setup check: the session hook as under Always, '
                         'whatever the choice, with no line in priors.jsonl and no session recorded')
+    parser.add_argument('--recall-later', action='store_true', help=argparse.SUPPRESS)  # start_later's process
+    parser.add_argument('--session-key', default='', help=argparse.SUPPRESS)
+    parser.add_argument('--focus', default='', help=argparse.SUPPRESS)
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return 0 if exc.code in (0, None) else 2
     home = Path(args.home).expanduser() if args.home else context.hermes_home()
+    if args.recall_later:
+        if args.session_key:
+            recall_later(home, args.session_key, args.focus)
+        return 0
     if args.text:
         focus = priors.focus_for(args.cwd or os.getcwd(), args.prompt)
         print(priors.build(home, focus=focus, scope='this session', seconds=args.seconds, limit=args.limit) or
@@ -296,12 +399,13 @@ def main(argv=None, stdin=None, stdout=None):
     try:
         payload = payload_of(stdin or sys.stdin)
         choice = 'always' if args.check else use.choice(home, args.harness, args.mode)
+        later = None if args.check else start_later
         if args.event == 'prompt':
             output, line = prompt(args.harness, payload, home=home, seconds=args.seconds, limit=args.limit,
-                                  mode=choice)
+                                  mode=choice, later=later)
         else:
             output, line = session(args.harness, payload, home=home, seconds=args.seconds, limit=args.limit,
-                                   mode=choice)
+                                   mode=choice, later=later)
     except Exception as exc:  # never fail the session
         output, line = None, {'at': round(time.time(), 3), 'harness': args.harness, 'event': args.event,
                               'error': f'{type(exc).__name__}: {exc}'[:300]}

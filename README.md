@@ -48,13 +48,17 @@ agent-routing 1.27.0 or later.
 ```bash
 git clone https://github.com/Jenseits-von-Wissenschaft/hermes-hub.git
 cd hermes-hub
-python3 scripts/install.py            # the plan
-python3 scripts/install.py --apply    # backs up, copies to ~/.hermes/plugins/hermes-hub, enables it
-hermes gateway restart                # the gateway starts the hub's servers
-hermes hub                            # status, the priors' size, each harness
+scripts/install.sh                    # checks, shows the plan, asks, installs, then offers each harness it finds
 ```
 
-Then set up each harness you use:
+`scripts/install.sh` checks Python and your Hermes version, shows the plan and installs only when you say yes
+(backed up in `~/.hermes/backups/`). It offers the gateway restart, which starts the hub's servers, then for each
+coding harness it finds on this machine shows what `hermes hub setup` would change and asks before doing it
+(`--mode always` starts them on Always, `--no-harnesses` sets up none). It ends with `hermes hub`.
+`scripts/install.sh --rollback <backup folder>` undoes the install. The same steps by hand:
+`python3 scripts/install.py` (the plan), `python3 scripts/install.py --apply`, `hermes gateway restart`.
+
+To set up a harness later, or by hand:
 
 ```bash
 hermes hub setup claude-code --dry-run   # what it would change
