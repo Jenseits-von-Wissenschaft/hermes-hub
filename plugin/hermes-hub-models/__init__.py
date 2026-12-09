@@ -1,4 +1,5 @@
-"""The "Hermes hub" entry in Hermes's model menu (hermes-hub 0.12.0, HB7): coding harnesses as ordinary models.
+"""The "Hermes hub" entry in Hermes's model menu (hermes-hub 0.12.0, HB7; every harness 0.13.0, HB8): coding harnesses
+as ordinary models.
 
 Its models are harness routes ("Opus-5.5-in-Claude-Code": Hermes refuses ids with spaces), as hermes-hub lists them in
 ``plugin-data/hermes-hub/models.json``. Picking one makes that harness the chat's model; hermes-hub runs it inside the
