@@ -61,6 +61,14 @@ def test_a_chat_turn_gets_hermes_prompt_and_recall_and_the_next_message_continue
     assert second['text'] == 'And again', 'a continued session gets the new message alone'
 
 
+def test_claude_codes_own_empty_turn_on_resume_is_not_taken_for_the_reply(engine):
+    """Dec 9: a resumed session whose background command Claude Code stopped began with an empty result (no model
+    call); the hub took it for the reply, said "no reply came back" and closed the turn under the running harness."""
+    pieces = turn(engine, [SYSTEM, {'role': 'user', 'content': 'leftover from the last session'}])
+    assert texts(pieces).startswith('Reply to: leftover'), 'the reply to the message, not the empty turn'
+    assert ('stop', None) == pieces[-1]
+
+
 def test_a_hermes_tool_the_harness_calls_comes_back_as_this_models_tool_call(engine):
     messages = [SYSTEM, {'role': 'user', 'content': 'please use tool memory now'}]
     first = turn(engine, messages)

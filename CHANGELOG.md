@@ -5,6 +5,17 @@ DeepSeek Harness and OpenCode are under "Hermes hub" in the model menu; every gu
 Claude Code, Antigravity and OpenCode are set up for their own sessions, each on When I ask (OpenCode's plugin
 rewritten Dec 8). No Hermes tools are switched on for those sessions.
 
+## 0.13.1 (2026-12-09): a resumed Claude Code session no longer ends the turn with "no reply came back"
+
+In your Superagent chat (Dec 9, 00:17), Claude Code resumed a session whose earlier background command it had
+stopped. It first reported that with an empty result of its own (no model call), and the hub took it for the reply:
+the chat said "Hermes hub: no reply came back" and the turn closed while Claude Code went on, so its Hermes tool call
+and shell commands then failed ("the chat turn ... has ended", "Hermes could not be asked"). The hub stops what a
+turn leaves running 30 seconds after its reply, so the next turn of such a chat met this each time.
+
+- A Claude Code result with no model call, no text and no error is not taken for the reply; the turn waits for the
+  message's own.
+
 ## 0.13.0 (2026-12-08): every harness as a chat model, guards that ask you, cleanup (HB8)
 
 You asked to finish the list: the other harnesses, asking in the chat instead of refusing, retiring routing's

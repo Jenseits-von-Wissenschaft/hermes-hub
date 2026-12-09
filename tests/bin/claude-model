@@ -45,6 +45,12 @@ def say(words, mid):
 
 
 emit({'type': 'system', 'subtype': 'init', 'session_id': session, 'model': value('--model')})
+if 'leftover' in text:  # a resumed session whose background command was stopped: Claude Code's own empty turn first
+    emit({'type': 'system', 'subtype': 'task_notification', 'status': 'stopped',
+          'summary': "Background shell command didn't finish before the previous session ended"})
+    emit({'type': 'result', 'subtype': 'success', 'is_error': False, 'num_turns': 0, 'result': '', 'session_id': session,
+          'usage': {'input_tokens': 0, 'output_tokens': 0}})
+    emit({'type': 'system', 'subtype': 'init', 'session_id': session, 'model': value('--model')})
 if 'hang' in text:
     say('Working on it.', 'm0')
     time.sleep(120)

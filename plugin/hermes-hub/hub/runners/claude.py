@@ -164,6 +164,10 @@ class Stream:
                         out.append(('thinking', f"{'↳ ' if sub else ''}→ {name}{detail(block.get('input'))}\n"))
             return out
         if kind == 'result':
+            if event.get('num_turns') == 0 and not event.get('is_error') and not event.get('result'):
+                # Claude Code's own turn with no model call, before the message's (a resumed session's background
+                # command it stopped): taken for the reply, it ended the chat's turn with nothing (Dec 9).
+                return []
             usage = event.get('usage') if isinstance(event.get('usage'), dict) else {}
             ok = event.get('subtype') == 'success' and not event.get('is_error')
             return [('result', {'ok': ok, 'text': str(event.get('result') or ''), 'usage': usage})]
