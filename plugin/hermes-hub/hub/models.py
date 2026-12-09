@@ -1173,6 +1173,18 @@ class Engine:
             record = self.store.drop(session_id)
             if record:
                 self._remove(session_id, record)
+            self._drop_runs(session_id)
+
+    def _drop_runs(self, session_id):
+        """The hub's logs of the chat's turns (its stream, Hermes's prompt) go with it."""
+        root = self.home / DATA / 'runs'
+        for path in root.glob(f'*-{session_id[-8:]}-*') if root.is_dir() else []:
+            try:
+                owner = json.loads((path / 'start.json').read_text()).get('session_id')
+            except (OSError, ValueError):
+                owner = session_id  # a run that failed before it started: its name is all there is
+            if owner == session_id:
+                shutil.rmtree(path, ignore_errors=True)
 
     def sweep(self, days=KEEP_DAYS):
         """Chats without a turn for ``days`` lose their harness sessions (as when they are deleted)."""

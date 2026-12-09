@@ -192,9 +192,14 @@ def test_a_deleted_or_long_idle_chat_takes_its_harness_sessions_with_it(engine, 
     turn(engine, 'GPT-6.2-Sol-in-Codex-CLI', 'And this')
     codex_home = Path(engine.store.get('local-chat-9')['chat_home'])
     assert codex_home.is_dir()
+    runs = engine.home / models.DATA / 'runs'
+    turn(engine, 'Opus-5.5-in-Claude-Code', 'Another chat', session='local-chat-other')
+    assert len(list(runs.glob('*-chat-9-*'))) == 2 and len(list(runs.iterdir())) == 3
     engine.forget(['local-chat-9'])
     assert engine.store.get('local-chat-9') is None
     assert not claude.session_exists(record['session'], record['folder']) and not codex_home.exists()
+    assert [json.loads((p / 'start.json').read_text())['session_id'] for p in runs.iterdir()] == ['local-chat-other'], \
+        "the chat's run logs went too"
     turn(engine, 'Opus-5.5-in-Claude-Code', 'Old chat', session='local-chat-old')
     engine.store.update('local-chat-old', at=time.time() - 31 * 86400)
     turn(engine, 'Opus-5.5-in-Claude-Code', 'New chat', session='local-chat-new')
