@@ -457,6 +457,17 @@ A second message with `--resume` continued the same Claude Code session (it name
 Hermes's title generator, run in that home, titled a chat "Plan three-day Dolomites hiking trip in late June" in
 2.6 s through the side job, and left no Claude Code session behind.
 
+### Installed and checked live (Dec 8, 20:21, the user's real Hermes)
+
+Installed with routing 1.37.0 (backups under `~/.hermes/backups/hermes-hub-20261209T011538Z` and
+`agent-routing-20261209T011540Z`, one gateway restart). The Claude Code routes (Fable 5.2, Opus 5.5, Sonnet 5.5) are
+under "Hermes hub" and gone from "Routing orchestrator". A hidden terminal chat in a scratch folder, Sonnet 5.5 in
+Claude Code: asked to call `skills_list`, the transcript shows the assistant's tool call, its result and "The
+skills_list tool listed 114 skills."; the second message continued the same Claude Code session ("114"). Claude Code
+got Hermes's 23,143-character system prompt and, with each message, Hindsight's `<memory-context>`. 31 Hermes tools
+were served. Deleting the chat removed its record (`on_session_delete` from the CLI); the Claude Code session files of
+the check were removed by hand; Hindsight kept nothing (it retains every third turn).
+
 ### Next
 
 Codex CLI, then Antigravity, DeepSeek Harness, Kimi Code and OpenCode; asking the user in the chat for the guard's

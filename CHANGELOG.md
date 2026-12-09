@@ -1,7 +1,8 @@
 # Changelog
 
-Installed in the author's Hermes: **0.11.0** (Dec 7, with agent-routing 1.34.0). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
-on When I ask. No Hermes tools are switched on.
+Installed in the author's Hermes: **0.12.0** (Dec 8, with agent-routing 1.37.0; the "Hermes hub" provider in
+`plugins/model-providers/hermes-hub-models`). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each on When
+I ask. No Hermes tools are switched on.
 
 ## 0.12.0 (2026-12-08): coding harnesses as ordinary models of a Hermes chat (HB7)
 
