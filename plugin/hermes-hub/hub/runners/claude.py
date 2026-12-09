@@ -96,6 +96,9 @@ def hermes_claude_models():
     return out
 
 
+CONTEXT_KEYS = ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')
+
+
 class Stream:
     """Events from Claude Code's stream-json with partial messages. The main agent's words stream as they come;
     subagents' messages and every tool the harness runs itself are thinking; its calls of Hermes tools come back
@@ -103,6 +106,7 @@ class Stream:
 
     def __init__(self):
         self.current, self.streamed, self.fresh, self.shown, self.thought = None, set(), False, False, False
+        self.context = None  # the last top-level model call's usage: the context Claude Code works in now
 
     def _text(self, piece):
         out = []
@@ -123,6 +127,10 @@ class Stream:
         if kind == 'system' and event.get('subtype') == 'init' and event.get('session_id'):
             return [('session', str(event['session_id']))]
         sub = event.get('parent_tool_use_id')
+        if kind == 'assistant' and not sub:
+            used = (event.get('message') or {}).get('usage')
+            if isinstance(used, dict) and any(used.get(k) for k in CONTEXT_KEYS):
+                self.context = used
         if kind == 'stream_event' and not sub:
             inner = event.get('event') if isinstance(event.get('event'), dict) else {}
             if inner.get('type') == 'message_start':
@@ -168,7 +176,9 @@ class Stream:
                 # Claude Code's own turn with no model call, before the message's (a resumed session's background
                 # command it stopped): taken for the reply, it ended the chat's turn with nothing (Dec 9).
                 return []
-            usage = event.get('usage') if isinstance(event.get('usage'), dict) else {}
+            usage = dict(event.get('usage')) if isinstance(event.get('usage'), dict) else {}
+            if self.context:  # the result's input counts every call of the turn; Hermes reads it as the chat's size
+                usage.update({k: int(self.context.get(k) or 0) for k in CONTEXT_KEYS})
             ok = event.get('subtype') == 'success' and not event.get('is_error')
             return [('result', {'ok': ok, 'text': str(event.get('result') or ''), 'usage': usage})]
         return []
@@ -196,7 +206,7 @@ class ClaudeCode(Runner):
     def new_session(self):
         return str(uuid.uuid4())
 
-    def parser(self):
+    def parser(self, run=None):
         return Stream()
 
     def has_session(self, record):

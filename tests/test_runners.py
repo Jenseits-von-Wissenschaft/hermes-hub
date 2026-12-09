@@ -75,7 +75,8 @@ def test_codex_cli_runs_in_the_chats_own_codex_home_and_continues_its_thread(eng
     assert text(pieces) == 'Reply to: Plan the release'
     assert ('thinking', '→ shell: ls\n') in pieces
     usage = next(p for k, p in pieces if k == 'usage')
-    assert usage == {'input_tokens': 10, 'cache_read_input_tokens': 100, 'output_tokens': 7}
+    assert usage == {'input_tokens': 5, 'cache_read_input_tokens': 50, 'output_tokens': 7}, \
+        'no record of its calls: the turn over its two calls, never the sum Hermes would read as the chat'
     run = log(engine)[-1]
     args = run['args']
     assert args[:2] == ['exec', '--json'] and args[-1] == '-' and '--ignore-user-config' in args
@@ -242,3 +243,10 @@ def test_the_sessions_hermes_server_lists_nothing_in_a_run_hermes_started(tmp_pa
         return [t['name'] for t in json.loads(out.stdout)['result']['tools']]
     assert listed() == ['hermes_recall']
     assert listed(HERMES_ROUTED_STEP='1') == []
+
+
+def test_codex_reports_the_context_of_its_last_call_from_its_own_record(engine):
+    """Dec 9: harness usage summed over a turn's calls made Hermes see millions of tokens and compact every turn."""
+    pieces = turn(engine, 'GPT-6.2-Sol-in-Codex-CLI', 'recorded calls')
+    usage = next(p for k, p in pieces if k == 'usage')
+    assert usage == {'input_tokens': 10, 'cache_read_input_tokens': 60, 'output_tokens': 7}

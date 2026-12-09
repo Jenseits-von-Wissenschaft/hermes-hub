@@ -117,7 +117,7 @@ class DeepSeekHarness(Runner):
             return {'model': wanted, 'efforts': list(EFFORTS), 'default_effort': 'high'}
         return None
 
-    def parser(self):
+    def parser(self, run=None):
         return Stream()
 
     def has_session(self, record):

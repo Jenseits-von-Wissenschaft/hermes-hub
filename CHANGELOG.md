@@ -5,7 +5,7 @@ DeepSeek Harness and OpenCode are under "Hermes hub" in the model menu; every gu
 Claude Code, Antigravity and OpenCode are set up for their own sessions, each on When I ask (OpenCode's plugin
 rewritten Dec 8). No Hermes tools are switched on for those sessions.
 
-## 0.13.1 (2026-12-09): a resumed Claude Code session no longer ends the turn with "no reply came back"
+## 0.13.1 (2026-12-09): no more "no reply came back", and no compaction on every turn
 
 In your Superagent chat (Dec 9, 00:17), Claude Code resumed a session whose earlier background command it had
 stopped. It first reported that with an empty result of its own (no model call), and the hub took it for the reply:
@@ -15,6 +15,14 @@ turn leaves running 30 seconds after its reply, so the next turn of such a chat 
 
 - A Claude Code result with no model call, no text and no error is not taken for the reply; the turn waits for the
   message's own.
+- **The usage Hermes sees is the harness's context, not the turn's sum.** The hub reported Claude Code's turn usage,
+  which counts every model call of the turn; Hermes takes the prompt size as the chat's, so at 00:14 it saw "114
+  messages, ~4,344,670 tokens" and compacted the chat on every turn. Each compaction made your working-notes engine
+  archive a window (its archive is 3 GB) and put recent messages back into the chat, and one long archive write
+  locked out a read: "This turn did not complete" at 00:15. Now the prompt size is the last top-level call's
+  (Claude Code), the last call in Codex's own record of the thread (Codex), or the turn's input over its model calls
+  (Antigravity, which reports no single call; never more than the last). DeepSeek Harness and OpenCode already
+  reported their last step. The output is still the whole turn's.
 
 ## 0.13.0 (2026-12-08): every harness as a chat model, guards that ask you, cleanup (HB8)
 

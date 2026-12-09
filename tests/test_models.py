@@ -69,6 +69,16 @@ def test_claude_codes_own_empty_turn_on_resume_is_not_taken_for_the_reply(engine
     assert ('stop', None) == pieces[-1]
 
 
+def test_the_usage_hermes_sees_is_the_context_of_claude_codes_last_call(engine):
+    """Dec 9: the result's usage counts every call of the turn (4.3 million for 114 messages), and Hermes takes the
+    prompt size for the chat's: it compacted the chat on every turn. Subagents' calls are not the chat's context."""
+    pieces = turn(engine, [SYSTEM, {'role': 'user', 'content': 'two calls please'}])
+    usage = next(p for k, p in pieces if k == 'usage')
+    assert (usage['input_tokens'], usage['cache_creation_input_tokens'], usage['cache_read_input_tokens']) == \
+        (3, 700, 50_500)
+    assert usage['output_tokens'] == 100, 'the output of the whole turn'
+
+
 def test_a_hermes_tool_the_harness_calls_comes_back_as_this_models_tool_call(engine):
     messages = [SYSTEM, {'role': 'user', 'content': 'please use tool memory now'}]
     first = turn(engine, messages)

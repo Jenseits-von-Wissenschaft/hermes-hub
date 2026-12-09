@@ -218,7 +218,7 @@ class OpenCode(Runner):
     def new_session(self):
         return 'ses_hub' + secrets.token_hex(10)
 
-    def parser(self):
+    def parser(self, run=None):
         return Stream()
 
     def has_session(self, record):

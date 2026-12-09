@@ -53,9 +53,27 @@ def thread_file(home, thread):
 class Stream:
     """Events from ``codex exec --json``."""
 
-    def __init__(self):
+    def __init__(self, home=None):
         self.texts, self.shown, self.thought = {}, False, False
-        self.usage = {}
+        self.usage, self.home, self.thread, self.calls = {}, home, None, 1
+
+    def _context(self, total_input, cached):
+        """The context of the turn's last model call: ``turn.completed`` counts every call of the turn, and Hermes
+        reads the prompt size as the chat's (Dec 9: 4.3 million "tokens" made it compact on every turn)."""
+        path = thread_file(self.home, self.thread) if self.home and self.thread else None
+        try:
+            last = None
+            for line in open(path) if path else ():
+                if '"token_count"' in line:
+                    payload = (json.loads(line).get('payload') or {})
+                    info = payload.get('info') if isinstance(payload.get('info'), dict) else None
+                    if info and isinstance(info.get('last_token_usage'), dict):
+                        last = info['last_token_usage']
+            if last:
+                return int(last.get('input_tokens') or 0), int(last.get('cached_input_tokens') or 0)
+        except (OSError, ValueError):
+            pass
+        return total_input // self.calls, cached // self.calls  # never more than the last call's
 
     def _text(self, item_id, text):
         before = self.texts.get(item_id)
@@ -79,12 +97,14 @@ class Stream:
         kind = event.get('type') or ''
         item = event.get('item') if isinstance(event.get('item'), dict) else {}
         if kind == 'thread.started' and event.get('thread_id'):
-            return [('session', str(event['thread_id']))]
+            self.thread = str(event['thread_id'])
+            return [('session', self.thread)]
         if item.get('type') == 'agent_message' and kind in ('item.updated', 'item.completed') and item.get('text'):
             return self._text(item.get('id'), str(item['text']))
         if item.get('type') == 'reasoning' and kind == 'item.completed' and str(item.get('text') or '').strip():
             return [('thinking', str(item['text']).strip() + '\n')]
         if kind == 'item.started' and item.get('type') in TOOL_ITEMS:
+            self.calls += 1  # a tool call ends one model call; the next starts after it
             kind_ = item['type']
             if kind_ == 'mcp_tool_call':
                 if item.get('server') == 'hermes':
@@ -98,9 +118,9 @@ class Stream:
             return [('thinking', f"→ shell{detail(item)}\n")]
         if kind == 'turn.completed':
             usage = event.get('usage') if isinstance(event.get('usage'), dict) else {}
-            cached = int(usage.get('cached_input_tokens') or 0)
+            total, cached = self._context(int(usage.get('input_tokens') or 0), int(usage.get('cached_input_tokens') or 0))
             return [('result', {'ok': True, 'text': '', 'usage': {
-                'input_tokens': max(0, int(usage.get('input_tokens') or 0) - cached),
+                'input_tokens': max(0, total - cached),
                 'cache_read_input_tokens': cached, 'output_tokens': int(usage.get('output_tokens') or 0)}})]
         if kind in ('turn.failed', 'error'):
             error = event.get('error') if isinstance(event.get('error'), dict) else {}
@@ -144,8 +164,8 @@ class Codex(Runner):
                         'default_effort': item.get('default_reasoning_level')}
         return None
 
-    def parser(self):
-        return Stream()
+    def parser(self, run=None):
+        return Stream(run.chat_home if run is not None else None)
 
     def has_session(self, record):
         return thread_file(record.get('chat_home'), record.get('session')) is not None

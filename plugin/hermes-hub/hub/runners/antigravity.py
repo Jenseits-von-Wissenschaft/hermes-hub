@@ -69,10 +69,13 @@ class Stream:
             result = event.get('result') if isinstance(event.get('result'), dict) else {}
             usage = result.get('usage') if isinstance(result.get('usage'), dict) else {}
             ok = result.get('status') == 'SUCCESS'
+            calls = 1 + sum(1 for conversation, _ in self.tools if not self.roots or conversation in self.roots)
+            # Its usage counts every model call of the turn, and Hermes reads the prompt size as the chat's: the
+            # average call's input stands in for the last call's (never more than it; the stream has no per call).
             return [('result', {'ok': ok, 'text': str(result.get('response') if ok else (
                 result.get('error') or result.get('response') or result.get('status')) or ''), 'usage': {
-                'input_tokens': int(usage.get('input_tokens') or 0),
-                'cache_read_input_tokens': int(usage.get('cache_read_tokens') or 0),
+                'input_tokens': int(usage.get('input_tokens') or 0) // calls,
+                'cache_read_input_tokens': int(usage.get('cache_read_tokens') or 0) // calls,
                 'output_tokens': int(usage.get('output_tokens') or 0) + int(usage.get('thinking_tokens') or 0)}})]
         step = event.get('step_update') if kind == 'step_update' else None
         if not isinstance(step, dict):
@@ -152,7 +155,7 @@ class Antigravity(Runner):
                 return dict(item, default_effort=None)
         return None
 
-    def parser(self):
+    def parser(self, run=None):
         return Stream()
 
     def has_session(self, record):

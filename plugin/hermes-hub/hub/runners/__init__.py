@@ -156,7 +156,7 @@ class Runner:
     def launch(self, run):
         raise NotImplementedError
 
-    def parser(self):
+    def parser(self, run=None):
         raise NotImplementedError
 
     def has_session(self, record):

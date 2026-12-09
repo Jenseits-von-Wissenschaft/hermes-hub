@@ -1042,7 +1042,7 @@ class Engine:
             shutil.rmtree(run_dir, ignore_errors=True)
             raise StartError(f"{row['label']} could not start: {exc}") from None
         stdin = launch.stdin.encode() if isinstance(launch.stdin, str) else launch.stdin
-        parser, text, usage, ok = runner.parser(), [], {}, None
+        parser, text, usage, ok = runner.parser(run), [], {}, None
         try:
             try:
                 out, _ = process.communicate(stdin, timeout=SIDE_SECONDS)
@@ -1079,7 +1079,7 @@ class Engine:
         self.store.update(turn.session_id, reply=digest(''.join(turn.segment)), at=round(time.time(), 3))
 
     def _read(self, turn):
-        parser = turn.runner.parser()
+        parser = turn.runner.parser(turn.run)
         process = turn.process
         result = False
         try:
