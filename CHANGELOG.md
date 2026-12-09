@@ -31,8 +31,7 @@ picks, with any other model it has reachable by typing it.
   mode, allowlist, deny rules). The harness waits for your answer up to 15 minutes; the chat shows it is waiting.
 - **Cleanup.** Deleting a chat removes its harness sessions (Claude Code's files, Codex's home, Antigravity's
   conversation, DeepSeek Harness's sessions, OpenCode's session) and the hub's logs of its turns; a chat with no
-  turn for 30 days has them removed
-  too, and starts anew with a recap if you come back. Archived chats keep theirs.
+  turn for 30 days has them removed too, and starts anew with a recap if you come back. Archived chats keep theirs.
 - **A chat that had a Routing orchestrator session continues it here**, for every harness: agent-routing 1.38.0
   retires its orchestrator, and the chat's next message under the hub model carries the kept session on.
 - **Your own hub setup stays out of hub chats.** Your session-side `hermes` server lists no tools in runs Hermes
