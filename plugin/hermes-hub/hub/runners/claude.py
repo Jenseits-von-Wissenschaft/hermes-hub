@@ -62,6 +62,20 @@ def help_efforts():
     return cached('claude-efforts', 3600, compute) or list(EFFORTS)
 
 
+FAMILIES = ('fable', 'opus', 'sonnet', 'haiku')
+
+
+def family_order(row):
+    """Fable, Opus, Sonnet, Haiku, each newest first."""
+    words = row['label'].lower().split()
+    family = FAMILIES.index(words[0]) if words and words[0] in FAMILIES else len(FAMILIES)
+    try:
+        version = tuple(int(n) for n in (words[1] if len(words) > 1 else '0').split('.'))
+    except ValueError:
+        version = (0,)
+    return family, tuple(-n for n in version) + (0,) * (3 - len(version))
+
+
 def hermes_claude_models():
     """The Claude models Hermes lists for Anthropic, with the efforts each takes there; None outside Hermes."""
     try:
@@ -167,8 +181,13 @@ class ClaudeCode(Runner):
         efforts = help_efforts()
         if not listed:
             listed = [(model, list(efforts)) for model in DEFAULT_MODELS]
-        return [{'model': model, 'label': pretty(model), 'efforts': [e for e in levels if e in efforts] or efforts,
-                 'default_effort': None} for model, levels in listed]
+        rows = {}
+        for model, levels in listed:  # one row per name: Hermes lists 'claude-fable-5.1' and 'claude-fable-5-1'
+            label = pretty(model)
+            if label not in rows or '.' in rows[label]['model']:
+                rows[label] = {'model': model, 'label': label, 'default_effort': None,
+                               'efforts': [e for e in levels if e in efforts] or efforts}
+        return sorted(rows.values(), key=family_order)
 
     def new_session(self):
         return str(uuid.uuid4())

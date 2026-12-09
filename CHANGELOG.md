@@ -34,6 +34,11 @@ picks, with any other model it has reachable by typing it.
   too, and starts anew with a recap if you come back. Archived chats keep theirs.
 - **A chat that had a Routing orchestrator session continues it here**, for every harness: agent-routing 1.38.0
   retires its orchestrator, and the chat's next message under the hub model carries the kept session on.
+- **Your own hub setup stays out of hub chats.** Your session-side `hermes` server lists no tools in runs Hermes
+  started itself (Antigravity loads your plugins there too), and the hub's per-chat Antigravity plugin is named
+  `hermes-hub-chat` so the two never share a server name. Your OpenCode plugin skips those runs once rewritten.
+- Claude Code's list follows Hermes's Anthropic list: Fable, Opus, Sonnet, Haiku, each newest first, one row per
+  model (Opus 4.5, not its dated id).
 - Kit 0.7.0 (the guard's categories and its asking over the turn's approval socket); agent-routing pins it.
 
 ## 0.12.0 (2026-12-08): coding harnesses as ordinary models of a Hermes chat (HB7)

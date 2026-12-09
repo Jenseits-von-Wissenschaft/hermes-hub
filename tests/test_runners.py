@@ -1,6 +1,8 @@
 """HB7, every harness: Codex CLI, Antigravity, DeepSeek Harness and OpenCode as models of a Hermes chat, the guard
 asking Hermes in the chat, and a chat's harness sessions going with it."""
 import json
+import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -219,3 +221,19 @@ def test_kept_routing_sessions_of_codex_and_deepseek_come_into_the_chat(engine, 
     assert record['from'] == 'routing orchestrator aa11' and record['session'] == '0123456789abcdef'
     args = log(engine)[-1]['args']
     assert args[:2] == ['exec', 'resume'] and '0123456789abcdef' in args
+
+
+def test_the_sessions_hermes_server_lists_nothing_in_a_run_hermes_started(tmp_path):
+    """Antigravity loads the user's own hub plugin in a hub chat's run too: its `hermes` server stays out of the way."""
+    spec = tmp_path / 'hermes-tools.json'
+    spec.write_text(json.dumps({'tools': [{'name': 'hermes_recall', 'inputSchema': {'type': 'object'}}]}))
+    tools = Path(__file__).resolve().parents[1] / 'plugin' / 'hermes-hub' / 'bin' / 'hermes-tools'
+    ask = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
+
+    def listed(**env):
+        base = {k: v for k, v in os.environ.items() if k != 'HERMES_ROUTED_STEP'}
+        out = subprocess.run([str(tools), str(spec)], input=ask, capture_output=True, text=True, timeout=30,
+                             env={**base, **env})
+        return [t['name'] for t in json.loads(out.stdout)['result']['tools']]
+    assert listed() == ['hermes_recall']
+    assert listed(HERMES_ROUTED_STEP='1') == []

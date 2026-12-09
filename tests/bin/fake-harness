@@ -27,7 +27,7 @@ log = {'kind': kind, 'args': args, 'text': text, 'env': sorted(os.environ), 'cwd
 if kind == 'opencode':
     log['config'] = json.loads(os.environ.get('OPENCODE_CONFIG_CONTENT') or '{}')
 if kind == 'agy':
-    plugin = Path('.agents/plugins/hermes-hub')
+    plugin = Path('.agents/plugins/hermes-hub-chat')
     log['plugin'] = sorted(p.name for p in plugin.iterdir()) if plugin.is_dir() else None
 with open('.fake-harness.jsonl', 'a') as handle:
     handle.write(json.dumps(log) + '\n')
@@ -43,7 +43,7 @@ def hook_command():
         setting = tomllib.loads(next(a for a in args if a.startswith('hooks.PreToolUse=')))
         return shlex.split(setting['hooks']['PreToolUse'][0]['hooks'][0]['command'])
     if kind == 'agy':
-        hooks = json.load(open('.agents/plugins/hermes-hub/hooks.json'))['hermes-hub']['PreToolUse']
+        hooks = json.load(open('.agents/plugins/hermes-hub-chat/hooks.json'))['hermes-hub-chat']['PreToolUse']
         return shlex.split(hooks[0]['hooks'][0]['command'])
     plugin = log['config']['plugins'][0]['options']
     return plugin['guard']

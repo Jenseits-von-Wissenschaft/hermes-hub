@@ -36,6 +36,8 @@ SESSION_ID = re.compile(r'[0-9A-Za-z_.:-]{1,128}')
 def pretty(model):
     """'claude-opus-5-5' -> 'Opus 5.5'; 'gpt-6.1-sol' -> 'GPT 6.1 Sol'."""
     words = str(model).removeprefix('claude-').replace('-', ' ').split()
+    if len(words) > 2 and len(words[-1]) == 8 and words[-1].isdigit():  # a dated id: 'claude-opus-4-5-20251101'
+        words = words[:-1]
     if len(words) > 2 and words[-1].isdigit() and words[-2].isdigit():
         words = words[:-2] + [f'{words[-2]}.{words[-1]}']
     return ' '.join(WORDS.get(w, w.capitalize() if w.isalpha() else w[:1].upper() + w[1:]) for w in words) or model

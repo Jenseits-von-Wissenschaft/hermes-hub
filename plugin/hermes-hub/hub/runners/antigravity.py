@@ -6,7 +6,8 @@
   again when they change), and the run's settings are a workspace plugin, ``.agents/plugins/hermes-hub/`` in the
   chat's folder (a ``.gitignore`` of ``*`` keeps it out of commits), removed when the turn ends: the guard as its
   PreToolUse hook (JSON answers; a hook that fails blocks the call) and Hermes's tools as its MCP server, which
-  Antigravity names ``hermes-hub_hermes`` and calls through ``call_mcp_tool``.
+  Antigravity names ``hermes-hub-chat_hermes`` and calls through ``call_mcp_tool``. The plugin is not named
+  ``hermes-hub``: that is the user's own (``hermes hub setup antigravity``), whose server would take the name.
 - Nobody can answer Antigravity's own review prompts, so ``--dangerously-skip-permissions`` turns them off; the hook
   still decides every call.
 - Models: ``agy models`` (listing only), its slugs carrying the effort (``gemini-4-neon-high``).
@@ -22,7 +23,7 @@ from . import Launch, Runner, cached, detail, harness_env, ordered, which
 
 STORE = Path.home() / '.gemini' / 'antigravity-cli'
 FALLBACK = Path.home() / '.local' / 'bin' / 'agy'
-PLUGIN = 'hermes-hub'
+PLUGIN = 'hermes-hub-chat'  # not 'hermes-hub': the user's own plugin of that name would win the server's name
 PLUGIN_DIR = Path('.agents') / 'plugins' / PLUGIN
 SERVER = f'{PLUGIN}_hermes'
 EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
