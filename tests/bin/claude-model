@@ -63,6 +63,12 @@ if 'use tool' in text:
         while not data.endswith(b'\n'):
             data += conn.recv(65536)
     say(f"Hermes said: {json.loads(data)['result']}", 'm2')
+elif 'guard' in text.split()[:1] or text.startswith('guard '):
+    command = text.split('guard', 1)[1].strip()
+    hook = json.load(open(value('--settings')))['hooks']['PreToolUse'][0]['hooks'][0]
+    done = subprocess.run([hook['command'], *hook['args']], input=json.dumps(
+        {'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': os.getcwd()}), capture_output=True, text=True)
+    say('guard allowed' if done.returncode == 0 else f'guard refused: {done.stderr.strip()}', 'm1')
 elif '--tools' in args:
     say(f"Title: {text.split()[-1]}", 'm1')
 else:

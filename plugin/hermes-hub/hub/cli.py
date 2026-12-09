@@ -264,6 +264,30 @@ def report_text(report, *, undo=False):
     return '\n'.join(lines)
 
 
+def guard_text(ctx):
+    """Each guard category of the harness models, as the user set it."""
+    from .harness_kit import guard
+    modes = guard.modes_of({c: ctx.get_config(f'guard_{c}', None) for c in guard.CATEGORIES})
+    lines = ['What harness models (Hermes hub models in a Hermes chat) may do without asking '
+             '(hermes hub guard <category> ask|allow|refuse):', '']
+    for category, label in guard.CATEGORIES.items():
+        lines.append(f'- {category}: {modes[category]} ({label})')
+    lines += ['', 'ask: Hermes asks you in the chat (once, this session, always or deny), as for its own tools; '
+              'allow: it goes ahead; refuse: you do it yourself. Every shell command a harness model runs also '
+              "passes Hermes's own command check (your approval mode, allowlist and deny rules)."]
+    return '\n'.join(lines)
+
+
+def set_guard(ctx, category, mode):
+    from .harness_kit import guard
+    category, mode = str(category or '').strip().lower(), str(mode or '').strip().lower()
+    if category not in guard.CATEGORIES or mode not in guard.MODES:
+        return 2, (f'usage: hermes hub guard <category> ask|allow|refuse; the categories are '
+                   f'{", ".join(guard.CATEGORIES)}')
+    ctx.set_config(f'guard_{category}', mode)
+    return 0, f'Harness models, {guard.CATEGORIES[category]}: {mode} (from the next message in a chat).'
+
+
 def run(args, places=None, ctx=None):
     places = places or harnesses.Places(context.hermes_home())
     action = getattr(args, 'action', None) or 'status'
@@ -323,6 +347,18 @@ def run(args, places=None, ctx=None):
             code, text = switch_tools(places, ctx, harness, rest[0] if rest else '', rest[1:])
             print(text)
             return code
+        elif action == 'guard':
+            if ctx is None:
+                print('hermes hub guard: run it as hermes hub guard')
+                return 2
+            category = getattr(args, 'harness', None)
+            if not category:
+                print(guard_text(ctx))
+                return 0
+            rest = list(getattr(args, 'rest', None) or [])
+            code, text = set_guard(ctx, category, rest[0] if rest else '')
+            print(text)
+            return code
         else:
             print(f'hermes hub: unknown action {action}')
             return 2
@@ -334,11 +370,12 @@ def run(args, places=None, ctx=None):
 
 def setup_parser(parser):
     parser.add_argument('action', nargs='?', choices=('status', 'priors', 'setup', 'undo', 'use', 'tools', 'saved',
-                                                      'forget'), default='status')
+                                                      'forget', 'guard'), default='status')
     parser.add_argument('harness', nargs='?', help='setup/undo/use/tools: codex-cli, claude-code, antigravity or '
-                        'opencode; forget: the session, as hermes hub saved lists it')
+                        'opencode; forget: the session, as hermes hub saved lists it; guard: outside, push, publish, sudo, '
+                        'install or config')
     parser.add_argument('rest', nargs='*', help='use: off|ask|always; tools: on|off, then tool, toolset or '
-                        'connections names')
+                        'connections names; guard: ask|allow|refuse')
     parser.add_argument('--mode', choices=harnesses.MODES, help='setup: the choice to start with, ask (the default: '
                         'once you ask for your hub in a prompt) or always (every session start)')
     parser.add_argument('--undo', action='store_true', help='setup: take the hub out again')
@@ -349,4 +386,4 @@ def setup_parser(parser):
 
 def register_cli(ctx):
     ctx.register_cli_command(name='hub', help='Hermes in your own coding sessions: status, priors preview, setup, undo, '
-                             'use, tools, saved, forget', setup_fn=setup_parser, handler_fn=lambda args: run(args, ctx=ctx))
+                             'use, tools, saved, forget, guard', setup_fn=setup_parser, handler_fn=lambda args: run(args, ctx=ctx))

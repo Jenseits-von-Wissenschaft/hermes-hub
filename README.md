@@ -34,10 +34,14 @@ Version 0.9.1 · Hermes 0.23.0 or later · macOS or Linux
 - **Your routed work, from the session.** The session sees each routed workflow, its steps, their models and states,
   and what changed since it last looked. It can propose work for routing, send a note to a routed step, or propose
   stopping or restarting one. Only you start or stop anything, by typing a command in Hermes.
-- **A coding harness as the model of a Hermes chat (0.12.0).** Pick "Opus 5.5 in Claude Code" under **Hermes hub**
-  in Hermes's model menu and talk as with any model: Claude Code does the work in the chat's folder, with Hermes's
-  system prompt, your Hindsight recall, and Hermes's own tools (memory, skills, session search, your plugins'
-  tools) as real tool calls in the chat. Its session is kept and continued on your next message; your stop stops it.
+- **A coding harness as the model of a Hermes chat (0.12.0; every harness from 0.13.0).** Pick "Opus 5.5 in Claude
+  Code", "GPT 6.2 Sol in Codex CLI", "Gemini 4 Neon in Antigravity", "DeepSeek Flash in DeepSeek Harness" or one of
+  your OpenCode models under **Hermes hub** in Hermes's model menu and talk as with any model: the harness does the
+  work in the chat's folder, with Hermes's system prompt, your Hindsight recall, and Hermes's own tools (memory,
+  skills, session search, your plugins' tools) as real tool calls in the chat. Its session is kept and continued on
+  your next message; your stop stops it. Before it pushes, publishes, uses sudo, installs system-wide, changes an
+  account or config, or writes outside the chat's folder, Hermes asks you in the chat, as for its own tools; you
+  set each of those to ask, allow or refuse.
 - **One command per harness, and one to undo it.** `hermes hub setup <harness>` backs up and writes what that harness
   needs; `hermes hub undo <harness>` restores it, keeping any change you made since.
 
@@ -93,9 +97,25 @@ session.
 
 **Talk to a harness model in Hermes.** In the desktop, a terminal chat or a gateway chat, pick a model under
 **Hermes hub** (for example `Opus-5.5-in-Claude-Code`), or `hermes chat --provider hermes-hub -m
-Sonnet-5.5-in-Claude-Code`. Claude Code works in the chat's project folder (else a folder of its own), refuses
-pushing, publishing and writes outside that folder, and stops whatever it leaves running 30 seconds after its reply.
-The menu lists the Claude Code routes of agent-routing's model map; other harnesses follow.
+GPT-6.2-Sol-in-Codex-CLI`. The harness works in the chat's project folder (else a folder of its own) and stops
+whatever it leaves running 30 seconds after its reply. The menu lists every model Claude Code, Codex CLI,
+Antigravity and DeepSeek Harness offer; for OpenCode, which lists hundreds, it lists the models you picked in
+OpenCode itself (its favourites and recent ones, and your config's model) plus the setting `models_opencode`. Any
+other model a harness has can be typed with hyphens: `Kimi-K3-in-OpenCode`, `deepseek/deepseek-flash-in-OpenCode`.
+ChatGPT and Claude models are never run through OpenRouter.
+
+**What a harness model may do without asking.** Each of these is `ask` (the default), `allow` or `refuse`:
+writing outside the chat's folder (`outside`), pushing (`push`), publishing (`publish`: pull requests, issues,
+releases, packages), `sudo`, system-wide installs (`install`) and account or config changes (`config`). `ask` is
+Hermes's own approval prompt in the chat, with once, this session, always or deny; a chat on `/yolo` or with
+approvals off is not asked, as for Hermes's tools. Every shell command a harness model runs also passes Hermes's own
+command check (your approval mode, allowlist and deny rules), as Hermes's terminal does. Set them in Settings →
+Plugins → hermes-hub, or:
+
+```bash
+hermes hub guard                  # each category
+hermes hub guard push allow       # or ask, or refuse
+```
 
 **Choose per harness.** Off, When I ask or Always, applied at once, with no setup and no restart:
 
@@ -157,7 +177,7 @@ Harness names: `codex-cli` (or `codex`), `claude-code` (or `claude`), `antigravi
 | CLI `hermes hub` | Status, priors, setup, undo, use, tools |
 | Command `/hub` | Status for a chat and, as `/hub json`, for the desktop Hub page |
 | Desktop plugin | The Hub page |
-| Provider "Hermes hub" | `plugins/model-providers/hermes-hub-models`: harness models in Hermes's model menu; `hub/models.py` runs each chat's turn in the harness (HB7) |
+| Provider "Hermes hub" | `plugins/model-providers/hermes-hub-models`: harness models in Hermes's model menu; `hub/models.py` runs each chat's turn in the harness, one runner per harness in `hub/runners/` (HB7, HB8) |
 | `harness_kit` | The harness code shared with agent-routing; the master copy is here, routing pins a copy |
 
 ### Hooks per harness
@@ -250,12 +270,15 @@ Under `~/.hermes/plugin-data/hermes-hub/`:
 `plugins.entries.hermes-hub` in `config.yaml`, or Settings → Plugins → hermes-hub: `serving`; `use_codex_cli`,
 `use_claude_code`, `use_antigravity`, `use_opencode` (`off`, `ask`, `always`); `tools_codex_cli`,
 `tools_claude_code`, `tools_antigravity`, `tools_opencode` (lists of tools, toolsets or `connections`);
-`writeback` (on by default), `writeback_harnesses` (all four by default), `writeback_skip` (folders).
+`writeback` (on by default), `writeback_harnesses` (all four by default), `writeback_skip` (folders);
+`guard_outside`, `guard_push`, `guard_publish`, `guard_sudo`, `guard_install`, `guard_config` (`ask`, `allow`,
+`refuse`: what harness models may do without asking); `models_opencode` (more OpenCode models in the menu).
 
 ### Status and what's next
 
 Codex CLI, Claude Code, Antigravity and OpenCode are supported, hub sessions are kept in Hermes's memory
-(0.10.0, HB4), and Claude Code is a model of Hermes chats (0.12.0, HB7). Next: the other harnesses as chat models. See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
+(0.10.0, HB4), and Claude Code, Codex CLI, Antigravity, DeepSeek Harness and OpenCode are models of Hermes chats
+(0.12.0 and 0.13.0, HB7–HB8), with agent-routing's orchestrator retired. Kimi Code is set aside. See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ### Development
 

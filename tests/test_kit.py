@@ -48,7 +48,7 @@ def _imports(path):
 
 
 def test_the_kit_imports_nothing_from_the_plugin_that_carries_it():
-    assert VERSION == '0.6.0' and {'rules', 'server', 'proxy', 'context', 'places', 'priors', 'redact',
+    assert VERSION == '0.7.0' and {'rules', 'server', 'proxy', 'context', 'places', 'priors', 'redact',
                                  'guard'} <= MODULES
     for path in KIT.glob('*.py'):
         for level, module, names in _imports(path):

@@ -1,7 +1,7 @@
 manifest_version: 2
 name: hermes-hub
-version: 0.12.0
-description: Hermes in your own coding sessions, as you choose per harness (Off, When I ask, Always). Say "use my Hermes hub" in Codex CLI, Claude Code, Antigravity or OpenCode, and the session gets your Hermes priors (working style, memory, a Hindsight recall) and the hub's tools (a Hindsight search, the Hermes tools you switch on per harness, your routed work if you use agent-routing, and saving a note to Hermes when you ask). Sessions where the hub is on are kept in your Hermes memory (Hindsight).
+version: 0.13.0
+description: "Hermes in your own coding sessions, as you choose per harness (Off, When I ask, Always). Say \"use my Hermes hub\" in Codex CLI, Claude Code, Antigravity or OpenCode, and the session gets your Hermes priors (working style, memory, a Hindsight recall) and the hub's tools (a Hindsight search, the Hermes tools you switch on per harness, your routed work if you use agent-routing, and saving a note to Hermes when you ask). Sessions where the hub is on are kept in your Hermes memory (Hindsight). And the other way round: pick a coding harness as the model of a Hermes chat (Opus in Claude Code, GPT in Codex CLI, Gemini in Antigravity, DeepSeek in DeepSeek Harness, your OpenCode models) under \"Hermes hub\" in the model menu; it gets Hermes's prompt, tools and memory, and asks you in the chat before it pushes, publishes or writes outside the chat's folder, as you set it (hermes hub guard)."
 requires_hermes: ">=0.23.0"
 tags: [harness, codex, claude-code, antigravity, opencode, memory, mcp]
 provides_tools: []
@@ -73,3 +73,44 @@ config_schema:
     default: []
     label: Folders never saved
     description: Sessions working in one of these folders, or below it, are never saved (for example a client's repository).
+  guard_outside:
+    type: str
+    choices: ["ask", "allow", "refuse"]
+    default: ask
+    label: "Harness models: Writing outside the chat's folder"
+    description: "A harness model (Opus in Claude Code, GPT in Codex CLI…) writes a file outside the chat's folders. ask: Hermes asks you in the chat, with once / this session / always / deny, as for its own tools; allow: it goes ahead; refuse: never in a Hermes chat. In Codex CLI, refuse also turns on its own sandbox; DeepSeek Harness keeps writes to the folder itself. Every shell command a harness model runs also passes Hermes's own command check (your approval mode, allowlist and deny rules)."
+  guard_push:
+    type: str
+    choices: ["ask", "allow", "refuse"]
+    default: ask
+    label: "Harness models: Pushing"
+    description: "A harness model runs git push. ask: Hermes asks you in the chat (once / this session / always / deny); allow: it goes ahead; refuse: you push yourself. Every shell command a harness model runs also passes Hermes's own command check (your approval mode, allowlist and deny rules)."
+  guard_publish:
+    type: str
+    choices: ["ask", "allow", "refuse"]
+    default: ask
+    label: "Harness models: Publishing"
+    description: "A harness model opens or merges a pull request, comments, releases, or publishes a package or image (gh pr create, npm publish, docker push…). ask: Hermes asks you in the chat; allow: it goes ahead; refuse: you do it yourself. Every shell command a harness model runs also passes Hermes's own command check (your approval mode, allowlist and deny rules)."
+  guard_sudo:
+    type: str
+    choices: ["ask", "allow", "refuse"]
+    default: ask
+    label: "Harness models: sudo"
+    description: "A harness model runs a command with sudo. ask: Hermes asks you in the chat; allow: it goes ahead; refuse: you run it yourself. Every shell command a harness model runs also passes Hermes's own command check (your approval mode, allowlist and deny rules)."
+  guard_install:
+    type: str
+    choices: ["ask", "allow", "refuse"]
+    default: ask
+    label: "Harness models: System-wide installs"
+    description: "A harness model installs or upgrades software for the whole machine (brew, global npm, pipx, curl | sh…). ask: Hermes asks you in the chat; allow: it goes ahead; refuse: you install it yourself. Every shell command a harness model runs also passes Hermes's own command check (your approval mode, allowlist and deny rules)."
+  guard_config:
+    type: str
+    choices: ["ask", "allow", "refuse"]
+    default: ask
+    label: "Harness models: Account or config changes"
+    description: "A harness model changes your accounts or system settings (defaults write, launchctl, crontab, global git config, ssh keys, hermes config set / gateway restart…). ask: Hermes asks you in the chat; allow: it goes ahead; refuse: you do it yourself. Every shell command a harness model runs also passes Hermes's own command check (your approval mode, allowlist and deny rules)."
+  models_opencode:
+    type: list
+    default: []
+    label: More OpenCode models in the menu
+    description: "OpenCode models to list under Hermes hub beside the ones you picked in OpenCode itself (its favourites and recent models), as provider/model, for example deepseek/deepseek-flash. Any other model OpenCode has can be typed as '<model> in OpenCode'."

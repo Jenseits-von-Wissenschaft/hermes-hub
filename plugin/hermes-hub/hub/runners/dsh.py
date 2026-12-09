@@ -1,0 +1,185 @@
+"""DeepSeek Harness as a chat's model, experimental (``dsh --profile headless --json``; events probed on
+0.2.2-rc.5, Dec 8; the overlay from agent-routing's adapter).
+
+- One headless run per turn; ``--session-id`` continues the chat's session, kept in the chat's own session folder
+  (the run's patch overlay points ``session-persistence-jsonl`` there). DeepSeek Harness also keeps a small session
+  cache in ``~/.dsh/storages``, which goes when the chat does.
+- The overlay: the model and its reasoning effort, the user's stored sign-in switched back on (never read), no
+  session-log upload, no telemetry, Hermes's tools as the MCP server ``hermes``, and the guard through DeepSeek
+  Harness's Claude Code hook bridge when the user added it to the headless profile (it fails open, so without the
+  bridge the guard cannot stop a call). Its own file sandbox keeps writes to the chat's folder.
+- No system prompt flag: Hermes's instructions open the session, and come again when they change.
+- Text and thinking come whole per step; the ``final`` event ends the turn.
+"""
+import json
+import os
+import re
+import shlex
+import shutil
+from pathlib import Path
+
+from . import Launch, Runner, detail, harness_env, which
+from ..harness_kit import places
+
+APP_BINARY = Path('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh')
+INNER_PROVIDER = 'deepseek-official'
+HOOK_PACKAGES = ('dsh-hooks-claude-code', 'dsh-hook-protocol')
+KNOWN_MODELS = ('deepseek-flash',)
+EFFORTS = ('low', 'high', 'max')
+
+
+def dsh_home():
+    return Path(os.environ.get('DSH_HOME') or Path.home() / '.dsh')
+
+
+def hooks_installed():
+    modules = dsh_home() / 'profiles' / 'headless' / 'node_modules' / '@deepseek-ai'
+    return all((modules / name / 'package.json').exists() for name in HOOK_PACKAGES)
+
+
+def session_dir(root, session):
+    if not re.fullmatch(r'session-[0-9A-Za-z-]{1,64}', str(session or '')) or not Path(root).is_dir():
+        return None
+    return next((p for p in Path(root).rglob(str(session)) if p.is_dir() or p.is_file()), None)
+
+
+class Stream:
+    def __init__(self):
+        self.shown, self.usage = False, {'input_tokens': 0, 'cache_read_input_tokens': 0,
+                                         'cache_creation_input_tokens': 0, 'output_tokens': 0}
+        self.failed = None
+
+    def feed(self, line):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return []
+        if not isinstance(event, dict):
+            return []
+        kind = event.get('type')
+        if kind == 'session' and event.get('sessionId'):
+            return [('session', str(event['sessionId']))]
+        if kind == 'thinking' and str(event.get('text') or '').strip():
+            return [('thinking', str(event['text']).strip() + '\n')]
+        if kind == 'text' and event.get('text'):
+            piece = ('\n\n' if self.shown else '') + str(event['text'])
+            self.shown = True
+            return [('text', piece)]
+        if kind == 'tool_call':
+            tool = str(event.get('tool') or '')
+            if 'hermes' in tool:
+                return []  # a Hermes tool: it shows as this model's tool call
+            args = event.get('input') if isinstance(event.get('input'), dict) else {}
+            return [('thinking', f'→ {tool}{detail(args)}\n')]
+        if kind == 'status' and event.get('phase') == 'step_end' and isinstance(event.get('usage'), dict):
+            usage = event['usage']
+            self.usage['input_tokens'] = int(usage.get('inputTokens') or 0)  # the context of the last step
+            self.usage['cache_read_input_tokens'] = int(usage.get('cacheReadTokens') or 0)
+            self.usage['cache_creation_input_tokens'] = int(usage.get('cacheWriteTokens') or 0)
+            self.usage['output_tokens'] += int(usage.get('outputTokens') or 0)
+            return []
+        if kind == 'status' and event.get('phase') == 'turn_end':
+            reason = event.get('reason') if isinstance(event.get('reason'), dict) else {}
+            if reason.get('kind') == 'error':
+                error = reason.get('error') if isinstance(reason.get('error'), dict) else {}
+                self.failed = str(error.get('message') or error.get('code') or 'error')
+            return []
+        if kind == 'final':
+            reason = event.get('reason') if isinstance(event.get('reason'), dict) else {}
+            ok = reason.get('kind') == 'completed'
+            text = str(event.get('text') or '') if ok else (self.failed or str(reason.get('kind') or 'error'))
+            return [('result', {'ok': ok, 'text': text, 'usage': dict(self.usage)})]
+        if kind == 'error':
+            return [('result', {'ok': False, 'text': str(event.get('message') or event.get('code') or 'error'),
+                                'usage': dict(self.usage)})]
+        return []
+
+    def end(self, code):
+        return None
+
+
+class DeepSeekHarness(Runner):
+    harness, title, binary = 'deepseek-harness', 'DeepSeek Harness', 'dsh'
+
+    def locate(self):
+        return which('dsh', APP_BINARY)
+
+    def ready(self):
+        home = dsh_home()
+        return bool(self.locate()) and ((home / '.credentials.yaml').exists() or (home / '.env').exists())
+
+    def models(self):
+        return [{'model': model, 'efforts': list(EFFORTS), 'default_effort': 'high'} for model in KNOWN_MODELS]
+
+    def find(self, name):
+        wanted = re.sub(r'[\s_-]+', '-', name.strip().lower())
+        if wanted.startswith('deepseek-'):
+            return {'model': wanted, 'efforts': list(EFFORTS), 'default_effort': 'high'}
+        return None
+
+    def parser(self):
+        return Stream()
+
+    def has_session(self, record):
+        return session_dir(Path(record.get('chat_home') or '.') / 'sessions', record.get('session')) is not None
+
+    def adopt(self, session, folder, last_run, chat_home):
+        source = Path(str(last_run or '')) / 'sessions'
+        if not last_run or session_dir(source, session) is None:
+            return False
+        shutil.copytree(source, Path(chat_home) / 'sessions', symlinks=True, dirs_exist_ok=True)
+        return True
+
+    def _overlay(self, run, root):
+        selection = {'provider': INNER_PROVIDER, 'model': run.model}
+        if run.effort:
+            selection['reasoningEffort'] = run.effort
+        rows = [
+            {'id': 'agent-default-model', 'name': '@deepseek-ai/dsh-agent-default-model', 'config': selection},
+            {'id': 'credentials', 'disabled': False},
+            {'id': 'authorization', 'disabled': False},
+            {'id': 'deepseek-account', 'disabled': False},
+            {'id': 'session-log-deepseek', 'disabled': True},
+            {'id': 'session-persistence-jsonl', 'name': '@deepseek-ai/dsh-session-persistence-jsonl',
+             'config': {'root': str(root), 'compression': 'none'}},
+        ]
+        if run.mcp and not run.side:
+            rows.append({'insert': [{'id': 'mcp-hermes', 'name': '@deepseek-ai/dsh-mcp-client',
+                                     'config': places.dsh_server('hermes', run.mcp)}]})
+        if run.hook and not run.side and hooks_installed():
+            config = Path(run.run_dir) / 'dsh-hooks.json'
+            config.write_text(json.dumps({'hooks': {'PreToolUse': [{'matcher': '*', 'hooks': [
+                {'type': 'command', 'command': ' '.join(shlex.quote(str(p)) for p in run.hook),
+                 'timeout': int(run.hook_seconds)}]}]}}, indent=2))
+            rows.append({'insert': [{'id': 'hooks-claude-code', 'name': '@deepseek-ai/dsh-hooks-claude-code',
+                                     'config': {'configPath': str(config), 'projectDir': str(run.folder)}}]})
+        if run.side:
+            rows += [{'id': row, 'disabled': True} for row in ('tool-bash', 'tool-web', 'tool-subagent',
+                                                               'tool-subagent-fork', 'tool-workflow')]
+        return '\n'.join('- ' + json.dumps(row) for row in rows) + '\n'
+
+    def launch(self, run):
+        binary = self.binary_of(run)
+        root = Path(run.chat_home) / 'sessions' if not run.side else Path(run.run_dir) / 'sessions'
+        root.mkdir(parents=True, exist_ok=True)
+        overlay = Path(run.run_dir) / 'hub.patch.yml'
+        overlay.write_text(self._overlay(run, root))
+        env = harness_env(dict(run.env, DSH_PERMISSION_MODE='workspace-write', DSH_TELEMETRY_MODE='DISABLED'))
+        text = f'{run.system}\n\n{run.text}' if run.side and run.system else run.text
+        argv = [binary, '--profile', 'headless', '--patch', str(overlay), '--json']
+        if run.resume and not run.side:
+            argv += ['--session-id', run.session]
+        return Launch(argv + [text], env, run.folder)
+
+    def after(self, run):
+        if run is not None and run.side and run.session:
+            self.forget({'session': run.session})
+
+    def forget(self, record):
+        """The session's folder goes with the chat's (the engine removes it); its cache entry goes here."""
+        session = (record or {}).get('session')
+        if re.fullmatch(r'session-[0-9A-Za-z-]{1,64}', str(session or '')):
+            (dsh_home() / 'storages' / 'session_projcache' / 'sessions' / f'{session}.json').unlink(missing_ok=True)
+
+
+RUNNER = DeepSeekHarness()

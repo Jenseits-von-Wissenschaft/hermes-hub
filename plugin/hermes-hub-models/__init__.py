@@ -222,7 +222,7 @@ class HubProfile(ProviderProfile):
 
 register_provider(HubProfile(
     name=NAME, display_name='Hermes hub',
-    description='Coding harnesses (Claude Code…) as models of your Hermes chat, with your Hermes priors and tools',
+    description='Coding harnesses (Claude Code, Codex CLI, Antigravity, DeepSeek Harness, OpenCode) as models of your Hermes chat, with your Hermes prompt, tools and approvals',
     auth_type='external_process', process_command='sh', base_url='hub://harness',
     supports_health_check=False, supports_model_listing=True, supports_streaming=True,
     model_capabilities=Capabilities()))

@@ -643,6 +643,7 @@ function apply(state, output) {
 export default {
   id: "hermes-hub",
   async setup(ctx) {
+    if (process.env.HERMES_ROUTED_STEP) return  // a run Hermes started itself: it brings its own tools and context
     try {
       ctx.mcp.transform((servers) => { servers.set("hermes", SERVER) })
     } catch {}

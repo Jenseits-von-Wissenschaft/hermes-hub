@@ -173,29 +173,50 @@ def test_hermes_side_jobs_on_the_chats_model_run_the_harness_once_without_tools_
     assert engine.store.get('local-chat-1') is None and not engine.turns
 
 
-def test_the_guard_refuses_pushing_and_writing_outside_the_chats_folders(tmp_path):
-    rules = guard.grant([tmp_path / 'chat'], tmp_path / 'evidence.jsonl')
-    shell = lambda command: {'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(tmp_path)}
-    assert 'pushing' in guard.problem(rules, shell('git push origin main'))
-    assert 'account or config changes' in guard.problem(rules, shell('hermes gateway restart'))
-    assert guard.problem(rules, shell('git commit -m x')) is None
-    write = lambda path: {'tool_name': 'Write', 'tool_input': {'file_path': path}, 'cwd': str(tmp_path / 'chat')}
-    assert guard.problem(rules, write(str(tmp_path / 'chat' / 'a.md'))) is None
-    assert 'outside' in guard.problem(rules, write(str(tmp_path / 'elsewhere.md')))
+def test_the_guard_follows_the_users_mode_per_category(tmp_path):
+    def decide(command=None, path=None, modes=None, approve=None):
+        rules = guard.grant([tmp_path / 'chat'], tmp_path / 'evidence.jsonl', modes=modes, approve=approve)
+        if command:
+            return guard.decide(rules, 'Bash', {'command': command}, str(tmp_path))
+        return guard.decide(rules, 'Write', {'file_path': path}, str(tmp_path / 'chat'))
+    assert decide('git push origin main', modes={'push': 'allow'}) == (True, None)
+    allowed, reason = decide('git push origin main', modes={'push': 'refuse'})
+    assert not allowed and 'pushing is refused' in reason and 'guard_push' in reason
+    allowed, reason = decide('git push origin main')  # ask, and nobody to ask
+    assert not allowed and 'needs your approval' in reason
+    assert decide('hermes gateway restart', modes={'config': 'refuse'})[1].startswith('an account or config change')
+    assert decide('git commit -m x') == (True, None)
+    assert decide(path=str(tmp_path / 'chat' / 'a.md')) == (True, None)
+    assert not decide(path=str(tmp_path / 'elsewhere.md'))[0]
+    assert decide(path=str(tmp_path / 'elsewhere.md'), modes={'outside': 'allow'}) == (True, None)
+    patch = '*** Begin Patch\n*** Add File: ../elsewhere.md\n+x\n*** End Patch'
+    rules = guard.grant([tmp_path / 'chat'], tmp_path / 'evidence.jsonl', modes={'outside': 'refuse'})
+    assert not guard.decide(rules, 'apply_patch', {'input': patch}, str(tmp_path / 'chat'))[0]
 
 
-def test_the_menu_lists_the_maps_claude_code_routes_or_opus_and_sonnet(home):
+def test_the_menu_lists_every_installed_harness_and_takes_a_typed_model(home, monkeypatch):
     assert [r['id'] for r in models.routes(home)] == ['Opus-5.5-in-Claude-Code', 'Sonnet-5.5-in-Claude-Code']
-    catalog = home / 'plugin-data' / 'agent-routing' / 'orchestrator-models.json'
-    catalog.parent.mkdir(parents=True)
-    catalog.write_text(json.dumps({'routes': [
-        {'id': 'Opus-5.5-in-Claude-Code', 'label': 'Opus 5.5 in Claude Code', 'route': 'claude-code/claude-opus-5-5',
-         'efforts': ['low', 'high'], 'default_effort': 'high'},
-        {'id': 'GPT-6.2-Sol-in-Codex-CLI', 'label': 'GPT 6.2 Sol in Codex CLI', 'route': 'codex-cli/gpt-6.2-sol'}]}))
-    assert [r['id'] for r in models.routes(home)] == ['Opus-5.5-in-Claude-Code']
-    assert models.resolve(home, 'Opus-5.5-in-Claude-Code', 'ultra') == (models.routes(home)[0], 'high')
+
+    class Fake(models.harness_runners.Runner):
+        harness, title, binary = 'opencode', 'OpenCode', 'opencode'
+
+        def ready(self):
+            return True
+
+        def models(self):
+            return [{'model': 'deepseek/deepseek-flash', 'label': 'DeepSeek Flash', 'efforts': ['low', 'high']}]
+
+        def find(self, name):
+            return {'model': 'x/' + name, 'efforts': []} if name == 'Other 1' else None
+    monkeypatch.setattr(models.harness_runners, 'runners', lambda: [Fake()])
+    monkeypatch.setattr(models.harness_runners, 'runner', lambda h: Fake())
     data = models.write_catalog(home)
-    assert data['harnesses'] == ['claude-code']
+    assert [r['id'] for r in data['routes']] == ['DeepSeek-Flash-in-OpenCode']
+    assert models.resolve(home, 'DeepSeek-Flash-in-OpenCode', 'ultra') == (data['routes'][0], 'high')
+    row, effort = models.resolve(home, 'Other 1 in OpenCode')
+    assert row['model'] == 'x/Other 1' and effort is None
+    with pytest.raises(ValueError):
+        models.resolve(home, 'Nothing in OpenCode')
 
 
 def test_the_provider_streams_tool_calls_hermes_can_read_and_refuses_side_jobs():

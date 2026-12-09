@@ -470,8 +470,44 @@ the check were removed by hand; Hindsight kept nothing (it retains every third t
 
 ### Next
 
-Codex CLI, then Antigravity, DeepSeek Harness, Kimi Code and OpenCode; asking the user in the chat for the guard's
-refusals; then routing's orchestrator code goes.
+Done in HB8 (0.13.0), below.
+
+## HB8: every harness, guards that ask, routing's orchestrator retired (0.13.0, 2026-12-08)
+
+### The user's asks (Dec 8)
+
+"Finish all of them": Codex CLI and the other harnesses, the guard asking in the chat instead of refusing, routing's
+orchestrator code retired, and the harness session files removed on chat delete and after 30 days. The guards to be
+configurable ("might want to turn one or two of them off ... like normal coding sessions in Claude Code") and "in
+line with what I do in Hermes". Every model the CLIs provide in the list; then, for OpenCode's 440 models (354 via
+OpenRouter), only the user's own picks, with a typed "Opus 5.5 in OpenCode" usable "like Hermes itself does with the
+Hermes models", or else a path for the user to choose which models show.
+
+### Design
+
+- **One runner per harness** (`hub/runners/`): how to list and find its models, launch a turn or a side job, parse
+  its stream into text, thinking, session and result events, and keep, adopt and forget a session. The engine in
+  `hub/models.py` is the same for all: the bridge for Hermes tools, the approvals socket, the guard's grant, the
+  first-message system prompt for harnesses that take no system prompt per turn (re-sent when it changes).
+- **Guard categories** in the kit's `guard.py`, each ask, allow or refuse (plugin settings `guard_<category>`). A
+  hit on `ask`, and every shell command, goes over a per-turn unix socket to the engine, which asks Hermes:
+  `check_all_command_guards` for shell commands (Hermes's approval mode, yolo, allowlist, deny rules), then
+  `request_tool_approval` per category (rule key `hermes-hub:<category>`, so "always" is remembered per category).
+  Without Hermes there to ask, an `ask` hit is refused with that reason. DeepSeek Harness's guard needs its
+  Claude Code hook bridge; without it the guard is not there (DeepSeek Harness's own workspace-write mode stays).
+- **Menu**: each harness's own listing; OpenCode's from its favourites, recents, config model and
+  `models_opencode`. Typed `<model> in <harness>` (or `<harness>/<model>`) resolves against the harness's whole
+  catalogue; a refused one (ChatGPT or Claude via OpenRouter, the Alibaba plan, Kimi 256k) says why.
+- **Cleanup**: `on_session_delete` (reason delete) and an hourly sweep (30 days without a turn) call each runner's
+  `forget`, then remove the chat's harness homes.
+- **Routing 1.38.0**: a turn on an old orchestrator model ends its record and says where the model moved; the menu
+  keeps only Routed-step; kept sessions stay for the hub to adopt, and routing's sweep still removes them on delete
+  or after 30 days unless a hub chat took them over.
+
+### Checked
+
+Unit tests with a fake for each harness (hub 125, routing 511). Probes of each CLI in scratch folders (Codex 0.171.0,
+Antigravity 1.5.24, DeepSeek Harness 0.2.2-rc.5, OpenCode 2.0.32); their sessions were deleted after.
 
 ## Steering from sessions (0.9.0 with routing 1.27.0, 2026-12-05)
 

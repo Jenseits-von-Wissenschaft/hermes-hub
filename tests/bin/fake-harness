@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Stand-in for Codex CLI, Antigravity, DeepSeek Harness and OpenCode as Hermes hub models: each one's JSON stream
+(shapes from the live probes of Dec 3 and Dec 8), its session kept where the real one keeps it for the hub, and a
+log of its arguments, words, environment names and working folder in .fake-harness.jsonl. The words "guard <command>"
+run the guard as the harness would and say what it decided."""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+args = sys.argv[1:]
+value = lambda flag: args[args.index(flag) + 1] if flag in args else None
+if args[:1] == ['exec']:
+    kind, text = 'codex', sys.stdin.read()
+elif args[:1] == ['run']:
+    kind, text = 'opencode', args[-1]
+elif '--profile' in args:
+    kind, text = 'dsh', args[-1]
+else:
+    kind, text = 'agy', value('-p')
+words = text.rsplit("The user's message:\n\n", 1)[-1].rsplit("The user's new message:\n\n", 1)[-1]
+log = {'kind': kind, 'args': args, 'text': text, 'env': sorted(os.environ), 'cwd': os.getcwd()}
+if kind == 'opencode':
+    log['config'] = json.loads(os.environ.get('OPENCODE_CONFIG_CONTENT') or '{}')
+if kind == 'agy':
+    plugin = Path('.agents/plugins/hermes-hub')
+    log['plugin'] = sorted(p.name for p in plugin.iterdir()) if plugin.is_dir() else None
+with open('.fake-harness.jsonl', 'a') as handle:
+    handle.write(json.dumps(log) + '\n')
+
+
+def emit(obj):
+    print(json.dumps(obj), flush=True)
+
+
+def hook_command():
+    if kind == 'codex':
+        import tomllib
+        setting = tomllib.loads(next(a for a in args if a.startswith('hooks.PreToolUse=')))
+        return shlex.split(setting['hooks']['PreToolUse'][0]['hooks'][0]['command'])
+    if kind == 'agy':
+        hooks = json.load(open('.agents/plugins/hermes-hub/hooks.json'))['hermes-hub']['PreToolUse']
+        return shlex.split(hooks[0]['hooks'][0]['command'])
+    plugin = log['config']['plugins'][0]['options']
+    return plugin['guard']
+
+
+reply = f'Reply to: {words[-60:]}'
+if words.startswith('guard '):
+    command = words.split('guard', 1)[1].strip()
+    if kind == 'agy':
+        call = {'toolCall': {'name': 'run_command', 'args': {'CommandLine': command}}, 'cwd': os.getcwd()}
+        out = subprocess.run(hook_command(), input=json.dumps(call), capture_output=True, text=True)
+        answer = json.loads(out.stdout or '{}')
+        reply = 'guard allowed' if answer.get('decision') == 'allow' else f"guard refused: {answer.get('reason')}"
+    else:
+        call = {'tool_name': 'shell', 'tool_input': {'command': command}, 'cwd': os.getcwd()}
+        out = subprocess.run(hook_command(), input=json.dumps(call), capture_output=True, text=True)
+        reply = 'guard allowed' if out.returncode == 0 else f'guard refused: {out.stderr.strip()}'
+
+if kind == 'codex':
+    thread = args[args.index('-') - 1] if args[1] == 'resume' else str(uuid.uuid4())
+    home = Path(os.environ['CODEX_HOME']) / 'sessions' / '2026' / '12' / '08'
+    home.mkdir(parents=True, exist_ok=True)
+    (home / f'rollout-2026-12-08T00-00-00-{thread}.jsonl').open('a').write('{}\n')
+    emit({'type': 'thread.started', 'thread_id': thread})
+    emit({'type': 'turn.started'})
+    emit({'type': 'item.started', 'item': {'id': 'item_0', 'type': 'command_execution', 'command': 'ls'}})
+    emit({'type': 'item.completed', 'item': {'id': 'item_1', 'type': 'agent_message', 'text': reply}})
+    emit({'type': 'turn.completed', 'usage': {'input_tokens': 110, 'cached_input_tokens': 100, 'output_tokens': 7}})
+elif kind == 'agy':
+    conversation = value('--conversation') or str(uuid.uuid4())
+    store = Path(os.environ['HOME']) / '.gemini' / 'antigravity-cli' / 'conversations'
+    store.mkdir(parents=True, exist_ok=True)
+    (store / f'{conversation}.db').write_text('x')
+    emit({'event': 'init', 'conversation_id': conversation, 'init': {'model': value('--model')}})
+    for index, piece in enumerate((reply[:5], reply[5:])):
+        emit({'event': 'step_update', 'step_update': {'conversation_id': conversation, 'step_index': 1,
+                                                      'step_type': 'agent_response', 'text_delta': piece,
+                                                      'state': 'DONE' if index else 'RUNNING'}})
+    emit({'event': 'result', 'result': {'status': 'SUCCESS', 'response': reply, 'usage': {
+        'input_tokens': 10, 'cache_read_tokens': 100, 'output_tokens': 5, 'thinking_tokens': 2}}})
+elif kind == 'dsh':
+    overlay = Path(value('--patch')).read_text()
+    root = next(json.loads(line[2:])['config']['root'] for line in overlay.splitlines()
+                if 'session-persistence-jsonl' in line)
+    session = value('--session-id') or f'session-{uuid.uuid4()}'
+    folder = Path(root) / re.sub(r'[^A-Za-z0-9]', '-', os.getcwd()) / session
+    folder.mkdir(parents=True, exist_ok=True)
+    emit({'type': 'session', 'sessionId': session, 'cwd': os.getcwd()})
+    emit({'type': 'thinking', 'text': ''})
+    emit({'type': 'text', 'text': reply})
+    emit({'type': 'status', 'phase': 'step_end', 'usage': {'inputTokens': 10, 'outputTokens': 5,
+                                                           'cacheReadTokens': 100, 'cacheWriteTokens': 0}})
+    emit({'type': 'final', 'sessionId': session, 'reason': {'kind': 'completed'}, 'text': reply})
+else:
+    session = value('-s')
+    emit({'type': 'step_start', 'sessionID': session, 'part': {'type': 'step-start'}})
+    emit({'type': 'tool_use', 'sessionID': session, 'part': {'type': 'tool', 'tool': 'shell', 'state': {
+        'status': 'completed', 'input': {'command': 'ls'}}}})
+    emit({'type': 'step_finish', 'sessionID': session, 'part': {'type': 'step-finish', 'tokens': {
+        'input': 10, 'output': 3, 'reasoning': 1, 'cache': {'read': 100, 'write': 0}}}})
+    emit({'type': 'text', 'sessionID': session, 'part': {'type': 'text', 'text': reply}})

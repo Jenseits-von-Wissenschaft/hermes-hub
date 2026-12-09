@@ -4,6 +4,38 @@ Installed in the author's Hermes: **0.12.0** (Dec 8, with agent-routing 1.37.0; 
 `plugins/model-providers/hermes-hub-models`). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each on When
 I ask. No Hermes tools are switched on.
 
+## 0.13.0 (2026-12-08): every harness as a chat model, guards that ask you, cleanup (HB8)
+
+You asked to finish the list: the other harnesses, asking in the chat instead of refusing, retiring routing's
+orchestrator, and removing a harness's session files when its chat goes. You also asked that the guards be yours to
+set, in line with what you do in Hermes; that each harness list what its CLI offers; and that OpenCode list your own
+picks, with any other model it has reachable by typing it.
+
+- **Codex CLI, Antigravity, DeepSeek Harness and OpenCode under "Hermes hub"**, beside Claude Code. Each runs inside
+  the chat's turn as Claude Code does, with Hermes's system prompt, your recall, Hermes's tools as real tool calls
+  (through the harness's MCP), its session kept per chat and continued, your stop stopping it, and Hermes's side jobs
+  (titles, compression) answered by a one-off run. Codex gets Hermes's prompt as its developer instructions and keeps
+  each chat in a Codex home of its own (your sign-in linked in, your Codex config not read); Antigravity gets a
+  plugin in the chat's folder for the turn, removed after it; DeepSeek Harness gets an overlay for the turn; OpenCode
+  runs standalone with the hub's plugin and MCP server passed in for the turn. Kimi Code is set aside.
+- **Each harness lists what its CLI offers**: Claude Code its models, Codex its visible models, Antigravity
+  `agy models`, DeepSeek Harness DeepSeek Flash. **OpenCode lists your picks**: its favourites and recent models,
+  your OpenCode config's model, and the new setting `models_opencode`. Any other model a harness has can be typed:
+  `/model Kimi-K3-in-OpenCode` (hyphens, as Hermes refuses spaces). ChatGPT and Claude models never run through
+  OpenRouter, the Alibaba plan stays off, and Kimi's 256k variant is never picked; asking for one says why.
+- **Guards you set, asked in the chat.** Six categories: writing outside the chat's folder, pushing, publishing,
+  sudo, system-wide installs, account or config changes. Each is `ask` (the default), `allow` or `refuse`, in
+  Settings → Plugins → hermes-hub or with `hermes hub guard <category> ask|allow|refuse`. `ask` is Hermes's own
+  approval prompt in the chat (once, this session, always, deny), as for its own tools; `/yolo` and approvals off
+  skip it as they do there. Every shell command a harness model runs also passes Hermes's command check (approval
+  mode, allowlist, deny rules). The harness waits for your answer up to 15 minutes; the chat shows it is waiting.
+- **Cleanup.** Deleting a chat removes its harness sessions (Claude Code's files, Codex's home, Antigravity's
+  conversation, DeepSeek Harness's sessions, OpenCode's session); a chat with no turn for 30 days has them removed
+  too, and starts anew with a recap if you come back. Archived chats keep theirs.
+- **A chat that had a Routing orchestrator session continues it here**, for every harness: agent-routing 1.38.0
+  retires its orchestrator, and the chat's next message under the hub model carries the kept session on.
+- Kit 0.7.0 (the guard's categories and its asking over the turn's approval socket); agent-routing pins it.
+
 ## 0.12.0 (2026-12-08): coding harnesses as ordinary models of a Hermes chat (HB7)
 
 You asked for the harness models to act like normal models in Hermes, with your Hermes priors, skills, plugins and

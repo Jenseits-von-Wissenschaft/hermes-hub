@@ -1,33 +1,37 @@
-"""Harness models (HB7, hermes-hub 0.12.0): a coding harness as an ordinary model of a Hermes chat.
+"""Harness models (HB7): a coding harness as an ordinary model of a Hermes chat.
 
-The user picks "Opus 5.5 in Claude Code" under the provider "Hermes hub" in Hermes's model menu, and that harness is
-the chat's model, as any other model is (the user, Dec 8: "it acts like a normal model ... gets Hermes priors,
-skills, plugins and memory", and no Kanban job). The provider plugin (``plugin/hermes-hub-models``) hands each of Hermes's
-model calls to ``Engine.turn`` here, in the process that runs the chat (the gateway, or ``hermes chat``).
+The user picks "Opus 5.5 in Claude Code" (or "GPT 6.2 Sol in Codex CLI", "Gemini … in Antigravity", "DeepSeek Flash
+in DeepSeek Harness", "… in OpenCode") under the provider "Hermes hub" in Hermes's model menu, and that harness is the
+chat's model, as any other model is (the user, Dec 8: "it acts like a normal model ... gets Hermes priors, skills,
+plugins and memory", and no Kanban job). The provider plugin (``plugin/hermes-hub-models``) hands each of Hermes's
+model calls to ``Engine.turn`` here, in the process that runs the chat (the gateway, or ``hermes chat``). What is
+particular to a harness is its runner (``hub/runners``).
 
 - **Inside the chat's own turn.** The harness CLI is a child of the model call: it starts at once, the user's stop in
   Hermes stops it (its session is kept), and nothing waits on a board, a worker or a poll.
 - **Hermes's context, unchanged.** Hermes's system prompt for the chat (SOUL, memory, the skills index, context
-  files, a memory provider's block) becomes the harness's appended system prompt on every call, and the user's message
+  files, a memory provider's block) goes to the harness: as its appended system prompt on every call where the
+  harness takes one (Claude Code), else at the start of its session and again when it changes. The user's message
   goes in as Hermes sends it, with the ``<memory-context>`` recall (Hindsight) and what plugins added. Hermes keeps
   the transcript, so its memory provider retains the turn as for any model.
 - **Hermes tools as real tool calls.** The tools Hermes offers the chat, less those the harness has itself (shell,
-  files, code, web, subagents: ``NATIVE``), are an MCP server ``hermes`` of the run (harness_kit's bridge and proxy).
-  When the harness calls one, the call comes back to Hermes as this model's tool call: Hermes runs it with its own
-  approvals and hooks and shows it in the chat; the harness waits, and the next model call carries the result back
-  (``Turn.answer``). Routing's ``routing_workflow`` is one of them, so the harness is the chat's master as any model.
-- **One session per chat**, kept in the harness's own store and continued on the next message (another model of the
-  same harness too). A chat that had a Routing orchestrator session of the same harness continues that one
-  (``routing_session``). A new session is told what the chat said before; a continued one what was said meanwhile.
-- **The guard** (harness_kit ``guard.py``): writing outside the chat's folders, pushing, publishing, sudo,
-  system-wide installs and account or config changes are refused, as for routing's orchestrator turns (the user's
-  choice, Dec 8; asking in the chat instead is a later slice).
-- **A turn ends with its reply.** After the harness's result its input closes; whatever it left running in the
-  background is stopped ``EXIT_GRACE_SECONDS`` later (routing 1.36.1's lesson).
-
-Only Claude Code for now (``HARNESSES``); routing's orchestrator keeps the other harnesses until they move here.
+  files, code, web, subagents: ``runners.NATIVE``), are an MCP server ``hermes`` of the run (harness_kit's bridge and
+  proxy). When the harness calls one, the call comes back to Hermes as this model's tool call: Hermes runs it with
+  its own approvals and hooks and shows it in the chat; the harness waits, and the next model call carries the
+  result back (``Turn.answer``).
+- **One session per chat and harness**, kept in the harness's own store and continued on the next message (another
+  model of the same harness too). A chat that switches harness keeps the other one's session for when it comes back,
+  told what was said meanwhile. A chat that had a Routing orchestrator session goes on with it (``adopt``).
+- **The guard** (harness_kit ``guard.py``) before every tool call the harness runs, as the user set it per category
+  (``guard_<category>``: ask, allow or refuse; ask by default): writing outside the chat's folders, pushing,
+  publishing, sudo, system-wide installs, account or config changes. An ask is Hermes's own approval prompt in the
+  chat (``hermes_gate``), and every shell command also passes Hermes's own command check, so the harness keeps the
+  user's Hermes approval rules (approval mode, allowlist, deny rules, /yolo).
+- **A turn ends with its reply.** Whatever the harness left running in the background is stopped
+  ``EXIT_GRACE_SECONDS`` later (routing 1.36.1's lesson).
+- **Clean-up.** A chat Hermes deletes, or one without a turn for ``KEEP_DAYS``, takes its harness sessions with it.
 """
-import base64
+import contextvars
 import hashlib
 import json
 import logging
@@ -35,18 +39,23 @@ import os
 import queue
 import re
 import secrets
+import shlex
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
+from . import runners as harness_runners
 from .harness_kit import guard as guard_kit
 from .harness_kit import places
 from .harness_kit import server as kit
+from .runners import LADDER, NATIVE, Run, pretty
 
 log = logging.getLogger(__name__)
 
@@ -54,21 +63,10 @@ PROVIDER = 'hermes-hub'
 DATA = Path('plugin-data') / 'hermes-hub' / 'models'
 CATALOG = Path('plugin-data') / 'hermes-hub' / 'models.json'  # the menu, and the harnesses served (routing reads it)
 SESSIONS = 'sessions.json'
-ROUTING_CATALOG = Path('plugin-data') / 'agent-routing' / 'orchestrator-models.json'
 ROUTING_LEDGER = Path('plugin-data') / 'agent-routing' / 'ledger.db'
 ROUTING_FOLDERS = Path('plugin-data') / 'agent-routing' / 'orchestrators'
-HARNESSES = {'claude-code': 'Claude Code'}
 DEFAULT_ROUTES = (('claude-code', 'claude-opus-5-5'), ('claude-code', 'claude-sonnet-5-5'))
-CLAUDE_EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
-HERMES_EFFORTS = {'ultra': 'max', 'minimal': 'low', 'none': 'low'}  # Hermes's effort menu has levels Claude lacks
-# Hermes tools the harness has itself: never served, the harness uses its own.
-NATIVE = frozenset({'terminal', 'process', 'read_file', 'write_file', 'patch', 'search_files', 'execute_code',
-                    'delegate_task', 'web_search', 'web_extract'})
-# The only variables a harness inherits. Provider keys from Hermes's .env stay out: they would switch the harness off
-# the user's own sign-in (routing's PASS_ENV).
-PASS_ENV = ('HOME', 'USER', 'LOGNAME', 'PATH', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TERM', 'TZ',
-            'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'CLAUDE_CONFIG_DIR')
-COMPACT_WINDOW = 200_000  # tokens of history the harness keeps before it summarises (routing 1.34.0)
+HERMES_EFFORTS = {'ultra': 'max', 'minimal': 'low', 'none': 'low'}  # Hermes's levels a harness may lack
 CALL_SECONDS = 900  # how long a Hermes tool call may take (an approval, image generation); the proxy's own limit
 EXIT_GRACE_SECONDS = 30
 HEARTBEAT_SECONDS = 30
@@ -76,64 +74,83 @@ IDLE_SECONDS = 1800  # a turn nobody has read for this long (Hermes gave up betw
 TOOL_BATCH_SECONDS = 0.3  # tool calls the harness makes together come back to Hermes together
 EARLIER_CHARS = 40_000
 KEEP_RUNS = 40
+KEEP_DAYS = 30  # a chat without a turn for this long loses its harness sessions (routing's 30 days, 1.35.0)
+CATALOG_SECONDS = 3600  # the menu is listed again this often (some harnesses ask their servers)
 SIDE_SECONDS = 180  # a side job (title, compression) answers within this
 SIDE_CHARS = 400_000
 REVIEW_PROMPT = 'Review the conversation above and '  # Hermes's background reviews (agent/background_review.py)
 REVIEW_REPLY = "Nothing to save from this chat's model: its work runs in a harness session, which keeps its own record."
-WORDS = {'gpt': 'GPT', 'deepseek': 'DeepSeek', 'glm': 'GLM'}
-CLAUDE_ALLOWED = ('Read', 'Glob', 'Grep', 'TodoWrite', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash',
-                  'WebSearch', 'WebFetch', 'Agent', 'Skill', 'mcp__hermes')
 HERMES_PREFIX = 'mcp__hermes__'
 
 
 # --- the menu ---------------------------------------------------------------------------------------------------
 
 def model_name(model):
-    """'claude-opus-5-5' -> 'Opus 5.5' (routing's orchestrator names them the same way)."""
-    words = model.removeprefix('claude-').replace('-', ' ').split()
-    if len(words) > 2 and words[-1].isdigit() and words[-2].isdigit():
-        words = words[:-2] + [f'{words[-2]}.{words[-1]}']
-    return ' '.join(WORDS.get(w, w.capitalize() if w.isalpha() else w[:1].upper() + w[1:]) for w in words) or model
+    return pretty(model)
 
 
 def menu_id(label):
     """Hermes refuses a model id with a space: 'Opus 5.5 in Claude Code' -> 'Opus-5.5-in-Claude-Code'."""
-    return '-'.join(label.split())
+    return '-'.join(str(label).split())
 
 
-def routes(home):
-    """The harness models the menu lists: the user's model map as agent-routing wrote it (its harness routes, with
-    their efforts), for the harnesses served here; without routing, Opus and Sonnet in Claude Code."""
-    rows = []
-    try:
-        data = json.loads((Path(home) / ROUTING_CATALOG).read_text())
-    except (OSError, ValueError):
-        data = {}
-    for row in data.get('routes') or [] if isinstance(data, dict) else []:
-        harness, _, model = str((row or {}).get('route') or '').partition('/')
-        if harness in HARNESSES and model and row.get('id'):
-            rows.append({'id': str(row['id']), 'label': str(row.get('label') or row['id']), 'harness': harness,
-                         'model': model, 'efforts': [e for e in row.get('efforts') or [] if e],
-                         'default_effort': row.get('default_effort')})
-    if not rows:
-        for harness, model in DEFAULT_ROUTES:
-            label = f'{model_name(model)} in {HARNESSES[harness]}'
-            rows.append({'id': menu_id(label), 'label': label, 'harness': harness, 'model': model,
-                         'efforts': list(CLAUDE_EFFORTS), 'default_effort': 'high'})
+def row_of(runner, item):
+    label = f"{item.get('label') or pretty(item['model'])} in {runner.title}"
+    efforts = [e for e in item.get('efforts') or [] if e]
+    return {'id': menu_id(label), 'label': label, 'harness': runner.harness, 'model': item['model'],
+            'efforts': efforts, 'default_effort': item.get('default_effort') or runner.default_effort(efforts)}
+
+
+def default_routes():
+    runner = harness_runners.runner('claude-code')
+    return [row_of(runner, {'model': model, 'efforts': ['low', 'medium', 'high', 'xhigh', 'max']})
+            for _, model in DEFAULT_ROUTES]
+
+
+def list_routes(setting=None):
+    """Every model each installed harness offers (what its CLI lists; OpenCode's own choices, see its runner)."""
+    rows, seen = [], set()
+    for runner in harness_runners.runners():
+        try:
+            if not runner.ready():
+                continue
+            listed = runner.models(setting) if runner.takes_settings else runner.models()
+        except Exception:
+            log.debug('hermes-hub: %s listed no models', runner.title, exc_info=True)
+            continue
+        for item in listed or []:
+            row = row_of(runner, item)
+            if row['id'] not in seen:
+                seen.add(row['id'])
+                rows.append(row)
     return rows
 
 
-def write_catalog(home):
-    """The menu for the provider plugin, and the harnesses served here (agent-routing leaves them out of its own)."""
+def routes(home):
+    """The menu as last listed (``write_catalog``); Opus and Sonnet in Claude Code before the first listing."""
+    try:
+        data = json.loads((Path(home) / CATALOG).read_text())
+        rows = [row for row in data.get('routes') or [] if isinstance(row, dict) and row.get('id')
+                and row.get('harness') in harness_runners.MODULES]
+        if rows:
+            return rows
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return default_routes()
+
+
+def write_catalog(home, setting=None):
+    """List the menu (the provider reads it), and the harnesses served here (agent-routing leaves them out)."""
     path = Path(home) / CATALOG
-    data = {'harnesses': sorted(HARNESSES), 'routes': routes(home)}
+    rows = list_routes(setting) or default_routes()
+    data = {'schema': 2, 'harnesses': sorted(harness_runners.MODULES), 'routes': rows}
     try:
         if path.is_file() and json.loads(path.read_text()) == data:
             return data
     except (OSError, ValueError):
         pass
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix('.tmp')
+    tmp = path.with_suffix(f'.{os.getpid()}.tmp')
     tmp.write_text(json.dumps(data, indent=2))
     os.replace(tmp, path)
     return data
@@ -143,26 +160,59 @@ def _norm(text):
     return re.sub(r'[\s_-]+', '-', str(text or '').strip().lower())
 
 
+def pick_effort(effort, row):
+    effort = str(effort or '').strip().lower() or None
+    efforts = row.get('efforts') or []
+    if not efforts:
+        return None
+    if effort in efforts:
+        return effort
+    if HERMES_EFFORTS.get(effort) in efforts:
+        return HERMES_EFFORTS[effort]
+    return row.get('default_effort') if row.get('default_effort') in efforts else efforts[-1]
+
+
+def typed(model):
+    """A model the user typed that the menu does not list: '<model> in <harness>' (or '<harness>/<model>')."""
+    text = str(model or '').strip()
+    found = re.match(r'^(.+?)[\s-]+in[\s-]+(.+)$', text, re.I)
+    pairs = [(found.group(1), found.group(2))] if found else []
+    if '/' in text:
+        head, _, rest = text.partition('/')
+        pairs.append((rest, head))
+    for name, harness in pairs:
+        for runner in harness_runners.runners():
+            if _norm(harness) in (_norm(runner.title), _norm(runner.harness)):
+                item = runner.find(name.strip())
+                if item:
+                    return row_of(runner, item)
+                why = runner.refusal(name.strip())
+                if why:
+                    raise ValueError(why)
+    return None
+
+
 def resolve(home, model, effort=None):
     """(row, effort) for the model Hermes names, or raises ValueError."""
     wanted = _norm(model)
-    for row in routes(home):
-        if _norm(row['id']) == wanted or _norm(row['label']) == wanted or _norm(row['model']) == wanted:
-            effort = HERMES_EFFORTS.get(str(effort or '').lower(), str(effort or '').lower()) or None
-            if effort and row['efforts'] and effort not in row['efforts']:
-                effort = None
-            return row, effort or row.get('default_effort')
-    raise ValueError(f'{model} is not one of the Hermes hub models')
+    rows = routes(home)
+    found = next((row for row in rows if wanted in (_norm(row['id']), _norm(row['label']))), None)
+    found = found or next((row for row in rows if _norm(row['model']) == wanted), None) or typed(model)
+    if not found:
+        raise ValueError(f'{model} is not one of the Hermes hub models (type "<model> in <harness>" for one the '
+                         'menu does not list)')
+    return found, pick_effort(effort, found)
 
 
 # --- sessions ---------------------------------------------------------------------------------------------------
 
 class Store:
-    """Each chat's harness session: {session_id: {harness, session, folder, folders, model, reply, at}}."""
+    """Each chat's harness sessions: {session_id: {harness, session, folder, folders, model, reply, system, from, at,
+    past: {harness: {the same, for a harness the chat used before}}}}."""
 
     def __init__(self, home):
         self.path = Path(home) / DATA / SESSIONS
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
 
     def _read(self):
         try:
@@ -170,6 +220,12 @@ class Store:
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
+
+    def _write(self, data):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(f'.{os.getpid()}.tmp')
+        tmp.write_text(json.dumps(data, indent=2))
+        os.replace(tmp, self.path)
 
     def get(self, session_id):
         with self.lock:
@@ -179,76 +235,75 @@ class Store:
         with self.lock:
             data = self._read()
             data[session_id] = dict(record, at=round(time.time(), 3))
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix('.tmp')
-            tmp.write_text(json.dumps(data, indent=2))
-            os.replace(tmp, self.path)
+            self._write(data)
 
     def update(self, session_id, **fields):
         with self.lock:
             data = self._read()
             if session_id in data:
                 data[session_id].update(fields)
-                tmp = self.path.with_suffix('.tmp')
-                tmp.write_text(json.dumps(data, indent=2))
-                os.replace(tmp, self.path)
+                self._write(data)
 
     def drop(self, session_id):
         with self.lock:
             data = self._read()
-            if data.pop(session_id, None) is not None:
-                tmp = self.path.with_suffix('.tmp')
-                tmp.write_text(json.dumps(data, indent=2))
-                os.replace(tmp, self.path)
+            record = data.pop(session_id, None)
+            if record is not None:
+                self._write(data)
+            return record
+
+    def all(self):
+        with self.lock:
+            return self._read()
 
     def sessions(self):
-        """Every harness session a chat here uses (routing keeps these when it sweeps its own)."""
-        with self.lock:
-            return sorted({str(r.get('session')) for r in self._read().values() if r.get('session')})
+        """Every harness session a chat here uses, past ones too (routing keeps these when it sweeps its own)."""
+        found = set()
+        for record in self.all().values():
+            for each in [record] + list((record.get('past') or {}).values()):
+                if isinstance(each, dict) and each.get('session'):
+                    found.add(str(each['session']))
+        return sorted(found)
+
+
+def records_of(record):
+    """The current harness session of a chat's record, and the ones it used before."""
+    if not isinstance(record, dict):
+        return []
+    current = {k: v for k, v in record.items() if k != 'past'}
+    return [current] + [dict(r, harness=h) for h, r in (record.get('past') or {}).items() if isinstance(r, dict)]
 
 
 def claude_projects():
-    root = os.environ.get('CLAUDE_CONFIG_DIR')
-    return Path(root) / 'projects' if root else Path.home() / '.claude' / 'projects'
+    from .runners import claude
+    return claude.projects()
 
 
-def claude_session_exists(session, folder):
-    """Whether Claude Code has this session for this working folder (it keeps sessions per folder)."""
-    if not re.fullmatch(r'[0-9A-Za-z-]{1,64}', str(session or '')):
-        return False
-    keys = {re.sub(r'[^A-Za-z0-9]', '-', str(p)) for p in (Path(folder).absolute(), Path(folder).resolve())}
-    return any((claude_projects() / key / f'{session}.jsonl').is_file() for key in keys)
-
-
-def routing_session(home, session_id, harness):
-    """The chat's kept Routing orchestrator session of this harness, if any: {session, folder, folders, from}. The
-    orchestrator worked in routing's own folder for it, so the session goes on there."""
+def routing_rows(home, session_id):
+    """The chat's Routing orchestrator sessions, newest first: [(orch_id, provider, session, last_run, project)]."""
     path = Path(home) / ROUTING_LEDGER
     if not path.is_file() or not session_id:
-        return None
-    rows = []
-    for uri in (f'file:{path}?mode=ro', None):
+        return []
+    try:
+        db = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=2)
         try:
-            db = sqlite3.connect(uri, uri=True, timeout=2) if uri else sqlite3.connect(str(path), timeout=2)
-            try:
-                rows = db.execute('SELECT orch_id, route_json, harness_session, project FROM orchestrators WHERE '
-                                  'session_id=? AND harness_session IS NOT NULL ORDER BY created_at DESC',
-                                  (session_id,)).fetchall()
-            finally:
-                db.close()
-            break
-        except sqlite3.Error:
-            continue
-    for orch_id, route_json, session, project in rows:
+            columns = {row[1] for row in db.execute('PRAGMA table_info(orchestrators)')}
+            last_run = 'last_run' if 'last_run' in columns else 'NULL'
+            rows = db.execute(f'SELECT orch_id, route_json, harness_session, {last_run}, project FROM orchestrators '
+                              'WHERE session_id=? AND harness_session IS NOT NULL ORDER BY created_at DESC',
+                              (session_id,)).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+    out = []
+    for orch_id, route_json, session, last, project in rows:
         try:
-            route = json.loads(route_json or '{}')
-        except ValueError:
+            provider = json.loads(route_json or '{}').get('provider')
+        except (ValueError, AttributeError):
             continue
-        folder = Path(home) / ROUTING_FOLDERS / str(orch_id)
-        if route.get('provider') == harness and claude_session_exists(session, folder):
-            return {'session': session, 'folder': str(folder), 'folders': [p for p in (str(folder), project) if p],
-                    'from': f'routing orchestrator {orch_id}'}
-    return None
+        out.append((str(orch_id), provider, str(session), last, project))
+    return out
 
 
 # --- what Hermes sends ------------------------------------------------------------------------------------------
@@ -325,7 +380,7 @@ def meanwhile(messages, reply_digest):
 
 
 def user_blocks(content):
-    """Claude Code's content blocks for the user's message: text, and images Hermes attached."""
+    """Claude content blocks for the user's message: text, and images Hermes attached."""
     if isinstance(content, str):
         return [{'type': 'text', 'text': content}]
     blocks = []
@@ -347,107 +402,132 @@ def user_blocks(content):
     return blocks or [{'type': 'text', 'text': text_of(content)}]
 
 
-def served_tools(tools):
+def blocks_text(blocks):
+    return ''.join(b['text'] if b.get('type') == 'text' else '[image]' for b in blocks)
+
+
+def served_tools(tools, native=NATIVE):
     """The Hermes tools the harness gets: what Hermes offers the chat, less what the harness has itself."""
     found = {}
     for tool in tools or []:
         function = tool.get('function') if isinstance(tool, dict) else None
         name = str((function or {}).get('name') or '')
-        if not name or name in NATIVE or len(HERMES_PREFIX) + len(name) > 64:
+        if not name or name in native or len(HERMES_PREFIX) + len(name) > 64:
             continue
         found[name] = {'name': name, 'description': str(function.get('description') or ''),
                        'inputSchema': function.get('parameters') or {'type': 'object', 'properties': {}}}
     return found
 
 
-# --- Claude Code ------------------------------------------------------------------------------------------------
+# --- approvals --------------------------------------------------------------------------------------------------
 
-def _detail(name, args):
-    args = args if isinstance(args, dict) else {}
-    for key in ('command', 'file_path', 'path', 'pattern', 'url', 'query', 'description', 'prompt'):
-        if args.get(key):
-            return ': ' + ' '.join(str(args[key]).split())[:140]
-    return ''
+def hermes_gate(title, ask):
+    """Hermes's own decision on a harness's call (runs in the chat's context): its command check for a shell
+    command (approval mode, allowlist, deny rules, dangerous patterns, /yolo), then its approval prompt for each
+    category the user set to ask. (allowed, reason)."""
+    from tools import approval as gate
+    consented = False
+    if ask.kind == 'command' and ask.command:
+        result = gate.check_all_command_guards(ask.command, 'local')
+        if not result.get('approved'):
+            return False, result.get('message') or 'Hermes refused this command'
+        consented = bool(result.get('user_consent'))
+    for category, label in ask.hits:
+        if consented:  # the user just approved this very command in Hermes's prompt
+            break
+        target = ask.command or ', '.join(ask.paths)
+        key = f'hermes-hub:{category}'
+        if category == 'outside' and ask.paths:
+            key += ':' + os.path.dirname(os.path.realpath(os.path.expanduser(ask.paths[0])))
+        result = gate.request_tool_approval(title, f'{label}: {" ".join(str(target).split())[:300]}', rule_key=key)
+        if not result.get('approved'):
+            return False, result.get('message') or 'the user did not approve it'
+    return True, None
 
 
-class ClaudeStream:
-    """Events from Claude Code's stream-json (with partial messages): ('text'|'thinking', piece), ('session', id),
-    ('result', info). The main agent's words stream as they come; subagents' messages and every tool the harness runs
-    itself are thinking; its calls of Hermes tools come back through the bridge instead."""
+class Ask:
+    """A harness's call the guard asks Hermes about."""
 
-    def __init__(self):
-        self.current, self.streamed, self.fresh, self.shown, self.thought = None, set(), False, False, False
+    def __init__(self, request):
+        self.tool = str(request.get('tool') or '')
+        self.kind = request.get('kind')
+        self.command = request.get('command')
+        self.paths = [str(p) for p in request.get('paths') or []]
+        self.hits = [(str(c), str(label)) for c, label in request.get('hits') or []]
+        self.done, self.answer = threading.Event(), (False, 'nobody answered')
 
-    def _text(self, piece):
-        out = []
-        if self.fresh and self.shown:
-            out.append(('text', '\n\n'))
-        self.fresh, self.shown = False, True
-        out.append(('text', piece))
-        return out
+    def settle(self, allowed, reason=None):
+        if not self.done.is_set():
+            self.answer = (bool(allowed), reason)
+            self.done.set()
 
-    def feed(self, line):
+    def summary(self):
+        if self.hits:
+            return '; '.join(label for _, label in self.hits)
+        return f"runs `{' '.join(str(self.command or '').split())[:160]}`"
+
+
+class Approvals:
+    """The run's approval socket: the guard asks here, the chat's turn asks Hermes (``Engine._approve``)."""
+
+    def __init__(self, turn):
+        self.turn, self.token = turn, secrets.token_hex(16)
+        self.folder = tempfile.mkdtemp(prefix='hh-a-')
+        self.path = os.path.join(self.folder, 's')
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(self.path)
+        os.chmod(self.path, 0o600)
+        self.server.listen(8)
+        self.open, self.asks = True, []
+        threading.Thread(target=self._accept, name='hermes-hub-approvals', daemon=True).start()
+
+    def grant(self):
+        return {'socket': self.path, 'token': self.token}
+
+    def _accept(self):
+        while self.open:
+            try:
+                conn, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+
+    def _serve(self, conn):
         try:
-            message = json.loads(line)
-        except ValueError:
-            return []
-        if not isinstance(message, dict):
-            return []
-        kind = message.get('type')
-        if kind == 'system' and message.get('subtype') == 'init' and message.get('session_id'):
-            return [('session', str(message['session_id']))]
-        sub = message.get('parent_tool_use_id')
-        if kind == 'stream_event' and not sub:
-            event = message.get('event') if isinstance(message.get('event'), dict) else {}
-            if event.get('type') == 'message_start':
-                self.current = (event.get('message') or {}).get('id')
-                self.fresh = True
-                return []
-            if event.get('type') == 'content_block_start' and (event.get('content_block') or {}).get('type') == \
-                    'thinking' and self.thought:
-                return [('thinking', '\n\n')]
-            if event.get('type') == 'content_block_delta':
-                delta = event.get('delta') if isinstance(event.get('delta'), dict) else {}
-                if delta.get('type') == 'text_delta' and delta.get('text'):
-                    self.streamed.add(self.current)
-                    return self._text(delta['text'])
-                if delta.get('type') == 'thinking_delta' and delta.get('thinking'):
-                    self.streamed.add(self.current)
-                    self.thought = True
-                    return [('thinking', delta['thinking'])]
-            return []
-        if kind == 'assistant' and isinstance(message.get('message'), dict):
-            body = message['message']
-            streamed = body.get('id') in self.streamed and not sub
-            if not streamed and not sub:
-                self.fresh = True
-            out = []
-            for block in body.get('content') or []:
-                if not isinstance(block, dict):
-                    continue
-                if block.get('type') == 'text' and str(block.get('text') or '').strip():
-                    if sub:
-                        out.append(('thinking', f"↳ {' '.join(block['text'].split())[:600]}\n"))
-                    elif not streamed:
-                        out += self._text(block['text'])
-                elif block.get('type') == 'thinking' and str(block.get('thinking') or '').strip() and not streamed:
-                    out.append(('thinking', ('↳ ' if sub else '') + block['thinking'].strip() + '\n'))
-                elif block.get('type') == 'tool_use':
-                    name = str(block.get('name') or '')
-                    if not name.startswith(HERMES_PREFIX):
-                        out.append(('thinking', f"{'↳ ' if sub else ''}→ {name}{_detail(name, block.get('input'))}\n"))
-            return out
-        if kind == 'result':
-            usage = message.get('usage') if isinstance(message.get('usage'), dict) else {}
-            ok = message.get('subtype') == 'success' and not message.get('is_error')
-            return [('result', {'ok': ok, 'text': str(message.get('result') or ''), 'usage': usage,
-                                'cost': message.get('total_cost_usd'), 'session': message.get('session_id')})]
-        return []
+            with conn:
+                data = b''
+                while not data.endswith(b'\n') and len(data) < 1_000_000:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+                try:
+                    request = json.loads(data or b'{}')
+                except ValueError:
+                    request = {}
+                if not secrets.compare_digest(str(request.get('token') or ''), self.token):
+                    allowed, reason = False, 'not this run'
+                elif not self.open or not self.turn.live():
+                    allowed, reason = False, 'the chat turn has ended'
+                else:
+                    ask = Ask(request)
+                    self.asks.append(ask)
+                    self.turn.events.put(('approval', ask))
+                    ask.done.wait(guard_kit.WAIT_SECONDS + 20)
+                    allowed, reason = ask.answer
+                conn.sendall((json.dumps({'allow': allowed, 'reason': reason}) + '\n').encode())
+        except OSError:
+            pass
 
-
-def claude_message(blocks):
-    return json.dumps({'type': 'user', 'message': {'role': 'user', 'content': blocks}, 'parent_tool_use_id': None,
-                       'session_id': ''}) + '\n'
+    def stop(self, reason='the chat turn has ended'):
+        self.open = False
+        for ask in self.asks:
+            ask.settle(False, reason)
+        try:
+            self.server.close()
+        except OSError:
+            pass
+        shutil.rmtree(self.folder, ignore_errors=True)
 
 
 # --- a turn -----------------------------------------------------------------------------------------------------
@@ -511,7 +591,7 @@ class Turn:
         self.events, self.held = queue.Queue(), []
         self.pending, self.answered = {}, set()
         self.state = 'running'  # running | awaiting (Hermes runs its tool calls) | done | stopped
-        self.process = self.bridge = None
+        self.process = self.bridge = self.approvals = self.run = self.runner = None
         self.run_dir = None
         self.lock = threading.Lock()
         self.touched = time.time()
@@ -564,6 +644,8 @@ class Turn:
                 call.result = json.dumps({'error': f'hermes: {reason}'})
                 call.done.set()
             self.pending.clear()
+        if self.approvals is not None:
+            self.approvals.stop(reason)
         process = self.process
         if process is not None:
             threading.Thread(target=stop_process, args=(process,), daemon=True).start()
@@ -574,6 +656,8 @@ class Turn:
         with self.lock:
             if self.state != 'stopped':
                 self.state = 'done'
+        if self.approvals is not None:
+            self.approvals.stop()
         process = self.process
         if process is not None and process.stdin is not None:
             try:
@@ -593,14 +677,23 @@ class Turn:
 
 # --- the engine -------------------------------------------------------------------------------------------------
 
+def _setting_from_ctx(key):
+    return CTX.get_config(key, None) if CTX is not None else None
+
+
 class Engine:
-    def __init__(self, home, *, binary=None, now=time.time):
+    def __init__(self, home, *, binary=None, binaries=None, setting=None, gate=None, now=time.time):
         self.home = Path(home)
         self.store = Store(home)
         self.turns = {}
         self.lock = threading.Lock()
-        self.binary = binary
+        self.binaries = dict(binaries or {})
+        if binary:
+            self.binaries.setdefault('claude-code', binary)
+        self.setting = setting or _setting_from_ctx
+        self.gate = gate or hermes_gate
         self.now = now
+        self.swept = 0.0
         threading.Thread(target=self._reap, name='hermes-hub-models', daemon=True).start()
 
     def _reap(self):
@@ -610,6 +703,22 @@ class Engine:
                 idle = [t for t in self.turns.values() if t.live() and time.time() - t.touched > IDLE_SECONDS]
             for turn in idle:
                 turn.stop('nobody read this turn for half an hour')
+            if time.time() - self.swept > CATALOG_SECONDS:
+                self.swept = time.time()
+                try:
+                    self.sweep()
+                    write_catalog(self.home, self._setting)
+                except Exception:
+                    log.debug('hermes-hub: hourly sweep failed', exc_info=True)
+
+    def _setting(self, key):
+        try:
+            return self.setting(key)
+        except Exception:
+            return None
+
+    def modes(self):
+        return guard_kit.modes_of({c: self._setting(f'guard_{c}') for c in guard_kit.CATEGORIES})
 
     # pieces: ('text'|'thinking', str), ('tool_calls', [(id, name, arguments json)]), ('usage', dict), ('stop', None)
     def turn(self, *, model, messages, tools=None, effort=None, info=None):
@@ -672,6 +781,9 @@ class Engine:
                     if kind == 'text':
                         turn.segment.append(event[1])
                     yield event
+                elif kind == 'approval':
+                    yield from self._approve(turn, event[1])
+                    last = time.time()
                 elif kind == 'tool':
                     calls, until = [event[1]], time.time() + TOOL_BATCH_SECONDS
                     while time.time() < until:
@@ -681,6 +793,10 @@ class Engine:
                             break
                         if more[0] == 'tool':
                             calls.append(more[1])
+                        elif more[0] in ('text', 'thinking'):  # the harness's words from before the call
+                            if more[0] == 'text':
+                                turn.segment.append(more[1])
+                            yield more
                         else:
                             turn.held.append(more)
                             break
@@ -697,6 +813,9 @@ class Engine:
                     turn.finished(info)
                     if not info['ok'] and not turn.segment:
                         yield 'text', f"Hermes hub: {turn.label} stopped with an error: {info['text'][:500]}"
+                    elif info['ok'] and not turn.segment and info.get('text'):
+                        turn.segment.append(info['text'])
+                        yield 'text', info['text']
                     yield 'usage', info.get('usage') or {}
                     yield 'stop', None
                     return
@@ -715,32 +834,90 @@ class Engine:
             if not ended:  # Hermes closed the stream: the user stopped this turn
                 turn.stop('the user stopped this turn')
 
+    def _approve(self, turn, ask):
+        """Ask Hermes about a harness's call, in the chat's own context (its approval prompt, its rules), while the
+        chat shows that the harness waits."""
+        context = contextvars.copy_context()
+        box = {}
+        title = turn.runner.title if turn.runner else 'the harness'
+
+        def run():
+            try:
+                box['answer'] = context.run(self.gate, title, ask)
+            except Exception as exc:
+                box['answer'] = (False, f'Hermes could not ask you ({exc.__class__.__name__}: {exc})')
+        worker = threading.Thread(target=run, name='hermes-hub-approval', daemon=True)
+        worker.start()
+        started = last = time.time()
+        while worker.is_alive() and turn.live() and not ask.done.is_set():
+            worker.join(1.0)
+            turn.touched = time.time()
+            if worker.is_alive() and time.time() - last >= HEARTBEAT_SECONDS:
+                last = time.time()
+                yield 'thinking', f'· {title} waits for your approval ({int(time.time() - started)} s)\n'
+        allowed, reason = box.get('answer', (False, 'the chat turn ended'))
+        ask.settle(allowed, reason)
+        if not allowed and ask.hits:
+            yield 'thinking', f'· not approved: {ask.summary()}\n'
+
+    def _chat_home(self, session_id, harness):
+        return self.home / DATA / 'homes' / re.sub(r'[^A-Za-z0-9-]', '-', session_id[-40:]) / harness
+
+    def _adopt(self, session_id, runner, chat_home):
+        """The chat's kept Routing orchestrator session of this harness, if the harness still has it."""
+        for orch_id, provider, session, last_run, project in routing_rows(self.home, session_id):
+            if provider != runner.harness:
+                continue
+            folder = self.home / ROUTING_FOLDERS / orch_id
+            try:
+                ok = runner.adopt(session, str(folder), last_run, chat_home)
+            except Exception:
+                log.debug('hermes-hub: routing session %s not taken over', orch_id, exc_info=True)
+                ok = False
+            if ok:
+                folder = str(folder) if folder.is_dir() else None
+                return {'session': session, 'folder': folder, 'folders': [p for p in (folder, project) if p],
+                        'from': f'routing orchestrator {orch_id}'}
+        return None
+
     def _start(self, session_id, model, effort, messages, tools, info, key):
         try:
             row, effort = resolve(self.home, model, effort)
         except ValueError as exc:
             raise StartError(str(exc)) from None
-        binary = self.binary or shutil.which('claude') or shutil.which('claude', path=_path_with_local())
+        runner = harness_runners.runner(row['harness'])
+        binary = self.binaries.get(row['harness']) or runner.locate()
         if not binary:
-            raise StartError('Claude Code (`claude`) is not installed or not on PATH, so nothing ran.')
+            raise StartError(f'{runner.title} (`{runner.binary}`) is not installed or not on PATH, so nothing ran.')
         label = row['label']
         chat_folder = self._chat_folder(session_id, info.get('folder'))
-        record = self.store.get(session_id)
+        chat_home = self._chat_home(session_id, row['harness'])
+        stored = self.store.get(session_id) or {}
+        past = dict(stored.get('past') or {})
+        record = None
+        if stored.get('harness') == row['harness']:
+            record = {k: v for k, v in stored.items() if k != 'past'}
+        elif row['harness'] in past:
+            record = dict(past.pop(row['harness']), harness=row['harness'])
+        if stored.get('harness') and stored.get('harness') != row['harness']:
+            past[stored['harness']] = {k: v for k, v in stored.items() if k not in ('past', 'harness')}
         adopted = None
-        if record is None or record.get('harness') != row['harness']:
-            adopted = routing_session(self.home, session_id, row['harness'])
-        if adopted:
-            record = {'harness': row['harness'], 'session': adopted['session'], 'folder': adopted['folder'],
-                      'folders': adopted['folders'] + [chat_folder], 'from': adopted['from']}
-        resume = bool(record and record.get('harness') == row['harness'] and record.get('session')
-                      and claude_session_exists(record['session'], record.get('folder') or chat_folder))
+        if record is None:
+            adopted = self._adopt(session_id, runner, chat_home)
+            if adopted:
+                record = dict(adopted, harness=row['harness'],
+                              folder=adopted['folder'] or chat_folder,
+                              folders=list(dict.fromkeys(adopted['folders'] + [chat_folder])))
+        probe = dict(record or {}, chat_home=str(chat_home), folder=(record or {}).get('folder') or chat_folder)
+        resume = bool(record and record.get('session') and runner.has_session(probe))
         if resume:
-            folder = record['folder']
+            folder = record.get('folder') or chat_folder
             folders = list(dict.fromkeys((record.get('folders') or [folder]) + [chat_folder]))
             harness_session = record['session']
         else:
             folder, folders = chat_folder, [chat_folder]
-            harness_session = _uuid()
+            harness_session = runner.new_session()
+            record = adopted = None
         index = last_user(messages)
         if index is None:
             raise StartError('there is no message from the user to answer.')
@@ -751,11 +928,22 @@ class Engine:
             head = (f"Earlier in this chat, before you took it over (Hermes's record):\n\n{earlier}" if earlier
                     else f'Since your last reply the chat went on with another model:\n\n{since}')
             blocks = [{'type': 'text', 'text': head + "\n\nThe user's new message:\n\n"}] + blocks
+        modes = self.modes()
+        system = '\n\n'.join(p for p in (system_of(messages), hub_lines(runner, label, folder, folders, modes)) if p)
+        system_digest = digest(system)
+        if not runner.system_each_turn and (not resume or (record or {}).get('system') != system_digest):
+            intro = ("Hermes's instructions for this chat (its system prompt, with the hub's lines at the end). "
+                     'Follow them as its model would, for this message and the rest of the chat:'
+                     if not resume else "Hermes's instructions for this chat changed. From now on follow these:")
+            blocks = [{'type': 'text', 'text': f'{intro}\n\n<hermes-instructions>\n{system}\n</hermes-instructions>'
+                                               "\n\nThe user's message:\n\n"}] + blocks
+        if not runner.images:
+            blocks = [{'type': 'text', 'text': blocks_text(blocks)}]
         run_dir = self._run_dir(session_id)
         evidence = run_dir / 'evidence.jsonl'
         turn = Turn(session_id, key, label)
-        turn.run_dir = run_dir
-        served = served_tools(tools)
+        turn.run_dir, turn.runner = run_dir, runner
+        served = served_tools(tools, runner.native)
         bridge = kit.Bridge(f'hub-{session_id[-12:]}', [], run_dir, str(evidence), label='hermes', subject='chat',
                             scope='this Hermes chat', prefix='hk-m-', call_prefix='hub-model',
                             local={name: {'definition': definition,
@@ -768,127 +956,168 @@ class Engine:
                                 'to Hermes, which runs it with its own rules and shows it in the chat.')
         spec_path.write_text(json.dumps(spec))
         turn.bridge = bridge
-        rules = guard_kit.grant(folders, evidence, where='in this Hermes chat')
+        approvals = Approvals(turn)
+        turn.approvals = approvals
+        rules = guard_kit.grant(folders, evidence, where='in this Hermes chat', modes=modes, approve=approvals.grant())
         (run_dir / 'guard.json').write_text(json.dumps(rules))
-        settings = {'hooks': {'PreToolUse': [{'matcher': '*', 'hooks': [
-            {'type': 'command', 'command': sys.executable, 'args': [str(Path(guard_kit.__file__)),
-                                                                    str(run_dir / 'guard.json')],
-             'timeout': 30, 'onFailure': 'block'}]}]},
-            'permissions': {'allow': list(CLAUDE_ALLOWED)}}
-        (run_dir / 'claude-settings.json').write_text(json.dumps(settings, indent=2))
-        (run_dir / 'claude-mcp.json').write_text(json.dumps({'mcpServers': {'hermes': places.claude_server(proxy)}},
-                                                            indent=2))
-        system = '\n\n'.join(p for p in (system_of(messages), hub_lines(label, folder, folders)) if p)
-        argv = [binary, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-                '--include-partial-messages', '--model', row['model'], '--permission-mode', 'dontAsk',
-                '--permission-prompts', 'none', '--allowedTools', ','.join(CLAUDE_ALLOWED),
-                '--settings', str(run_dir / 'claude-settings.json'), '--setting-sources', 'project,local',
-                '--strict-mcp-config', '--mcp-config', str(run_dir / 'claude-mcp.json'),
-                '--append-system-prompt', system]
-        if effort:
-            argv += ['--effort', effort]
-        argv += ['--resume', harness_session] if resume else ['--session-id', harness_session]
-        env = {name: os.environ[name] for name in PASS_ENV if name in os.environ}
-        env.update({'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW': str(COMPACT_WINDOW),
-                    'MCP_TIMEOUT': '30000', 'MCP_TOOL_TIMEOUT': str(CALL_SECONDS * 1000)})
-        if effort:
-            env['CLAUDE_CODE_EFFORT_LEVEL'] = effort
+        hook = [sys.executable, str(Path(guard_kit.__file__)), str(run_dir / 'guard.json')]
+        run = Run(home=self.home, run_dir=run_dir, chat_home=chat_home, folder=folder, folders=folders,
+                  model=row['model'], effort=effort, session=harness_session, resume=resume,
+                  text=blocks_text(blocks), blocks=blocks, system=system, mcp=proxy, hook=hook,
+                  hook_seconds=guard_kit.WAIT_SECONDS + 60, env={places.ROUTED_STEP_ENV: '1'}, binary=binary,
+                  modes=modes)
         Path(folder).mkdir(parents=True, exist_ok=True)
+        try:
+            launch = runner.launch(run)
+        except (OSError, ValueError) as exc:
+            bridge.stop()
+            approvals.stop()
+            raise StartError(f'{label} could not start: {exc}') from None
+        turn.run = run
         (run_dir / 'start.json').write_text(json.dumps({
             'session_id': session_id, 'route': f"{row['harness']}/{row['model']}", 'effort': effort,
             'harness_session': harness_session, 'resumed': resume, 'adopted': (adopted or {}).get('from'),
             'folder': folder, 'folders': folders, 'tools': sorted(served), 'system_chars': len(system),
-            'earlier_chars': len(earlier), 'meanwhile_chars': len(since)}, indent=2))
+            'earlier_chars': len(earlier), 'meanwhile_chars': len(since), 'guard': modes}, indent=2))
         try:
-            process = subprocess.Popen(argv, cwd=folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                       stderr=open(run_dir / 'stderr.log', 'ab'), start_new_session=True)
+            process = subprocess.Popen(launch.argv, cwd=launch.cwd or folder, env=launch.env,
+                                       stdin=subprocess.PIPE if launch.stdin is not None else subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=open(run_dir / 'stderr.log', 'ab'),
+                                       start_new_session=True)
         except OSError as exc:
             bridge.stop()
+            approvals.stop()
+            runner.after(run)
             raise StartError(f'{label} could not start: {exc}') from None
         turn.process = process
-        self.store.put(session_id, {'harness': row['harness'], 'session': harness_session, 'folder': folder,
-                                    'folders': folders, 'model': row['model'], 'reply': (record or {}).get('reply'),
-                                    'from': (record or {}).get('from')})
+        self.store.put(session_id, {
+            'harness': row['harness'], 'session': harness_session, 'folder': folder, 'folders': folders,
+            'model': row['model'], 'reply': (record or {}).get('reply') if resume else None, 'system': system_digest,
+            'from': (record or {}).get('from'), 'chat_home': str(chat_home), 'past': past})
         turn.on_done = self._done
-        try:
-            process.stdin.write(claude_message(blocks).encode())
-            process.stdin.flush()
-        except OSError:
-            pass
+        if launch.stdin is not None:
+            try:
+                process.stdin.write(launch.stdin.encode() if isinstance(launch.stdin, str) else launch.stdin)
+                process.stdin.flush()
+                if not launch.keep_stdin:
+                    process.stdin.close()
+            except OSError:
+                pass
         threading.Thread(target=self._read, args=(turn,), name='hermes-hub-model-run', daemon=True).start()
         return turn
 
     def side_job(self, *, model, messages, effort=None):
         """One of Hermes's side jobs, which Hermes sends to the chat's own model as for any model: a chat title,
-        compression, a session-search summary, an image description. A one-off run of the harness with no tools,
-        no Hermes context and no kept session, at low effort unless Hermes asks for more. (text, usage); StartError
-        when nothing came back."""
+        compression, a session-search summary, an image description. A one-off run of the harness with no Hermes
+        tools, no Hermes context and no kept session, at low effort unless Hermes asks for more. (text, usage);
+        StartError when nothing came back."""
         try:
             row, effort = resolve(self.home, model, effort or 'low')
         except ValueError as exc:
             raise StartError(str(exc)) from None
-        binary = self.binary or shutil.which('claude') or shutil.which('claude', path=_path_with_local())
+        runner = harness_runners.runner(row['harness'])
+        binary = self.binaries.get(row['harness']) or runner.locate()
         if not binary:
-            raise StartError('Claude Code (`claude`) is not installed or not on PATH.')
-        rest = [m for m in messages or [] if m.get('role') != 'system']
+            raise StartError(f'{runner.title} (`{runner.binary}`) is not installed or not on PATH.')
+        rest = [m for m in messages or [] if m.get('role') not in ('system', 'developer')]
         if len(rest) == 1 and rest[0].get('role') == 'user':
             blocks = user_blocks(rest[0].get('content'))
         else:
             blocks = [{'type': 'text', 'text': transcript(rest, limit=SIDE_CHARS)}]
+        if not runner.images:
+            blocks = [{'type': 'text', 'text': blocks_text(blocks)}]
         folder = self.home / DATA / 'side'
         folder.mkdir(parents=True, exist_ok=True)
-        argv = [binary, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-                '--model', row['model'], '--tools', '', '--no-session-persistence', '--disable-slash-commands',
-                '--strict-mcp-config', '--setting-sources', 'project,local', '--permission-mode', 'dontAsk']
-        system = system_of(messages)
-        if system:
-            argv += ['--system-prompt', system]
-        if effort:
-            argv += ['--effort', effort]
-        env = {name: os.environ[name] for name in PASS_ENV if name in os.environ}
-        env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
+        run_dir = Path(tempfile.mkdtemp(prefix='side-', dir=folder))
+        run = Run(home=self.home, run_dir=run_dir, chat_home=self.home / DATA / 'homes' / 'side' / runner.harness,
+                  folder=str(folder), folders=[str(folder)], model=row['model'], effort=effort, text=blocks_text(blocks),
+                  blocks=blocks, system=system_of(messages), env={places.ROUTED_STEP_ENV: '1'}, binary=binary,
+                  side=True)
         try:
-            process = subprocess.Popen(argv, cwd=folder, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                       stderr=subprocess.DEVNULL, start_new_session=True)
-        except OSError as exc:
+            launch = runner.launch(run)
+            process = subprocess.Popen(launch.argv, cwd=launch.cwd or str(folder), env=launch.env,
+                                       stdin=subprocess.PIPE if launch.stdin is not None else subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        except (OSError, ValueError) as exc:
+            shutil.rmtree(run_dir, ignore_errors=True)
             raise StartError(f"{row['label']} could not start: {exc}") from None
+        stdin = launch.stdin.encode() if isinstance(launch.stdin, str) else launch.stdin
+        parser, text, usage, ok = runner.parser(), [], {}, None
         try:
-            out, _ = process.communicate(claude_message(blocks).encode(), timeout=SIDE_SECONDS)
-        except subprocess.TimeoutExpired:
-            stop_process(process)
-            raise StartError(f"{row['label']} did not answer within {SIDE_SECONDS} s.") from None
-        parser, text, usage, ok = ClaudeStream(), [], {}, False
-        for line in out.decode(errors='replace').splitlines():
-            for kind, piece in parser.feed(line):
-                if kind == 'text':
-                    text.append(piece)
-                elif kind == 'result':
-                    usage, ok = piece.get('usage') or {}, piece.get('ok')
-                    if ok and not text and piece.get('text'):
-                        text.append(piece['text'])
-        if not ok or not text:
+            try:
+                out, _ = process.communicate(stdin, timeout=SIDE_SECONDS)
+            except subprocess.TimeoutExpired:
+                stop_process(process)
+                raise StartError(f"{row['label']} did not answer within {SIDE_SECONDS} s.") from None
+            for line in out.decode(errors='replace').splitlines():
+                for kind, piece in parser.feed(line):
+                    if kind == 'session':
+                        run.session = piece
+                    elif kind == 'text':
+                        text.append(piece)
+                    elif kind == 'result':
+                        usage, ok = piece.get('usage') or {}, piece.get('ok')
+                        if ok and not text and piece.get('text'):
+                            text.append(piece['text'])
+            if ok is None and runner.result_on_exit:
+                info = parser.end(process.returncode) if hasattr(parser, 'end') else None
+                ok = bool(info and info.get('ok'))
+                usage = (info or {}).get('usage') or usage
+                if ok and not text and (info or {}).get('text'):
+                    text.append(info['text'])
+        finally:
+            try:
+                runner.after(run)
+            except Exception:
+                log.debug('hermes-hub: clean-up after a side job failed', exc_info=True)
+            shutil.rmtree(run_dir, ignore_errors=True)
+        if not ok or not ''.join(text).strip():
             raise StartError(f"{row['label']} gave no answer.")
-        return ''.join(text), usage
+        return ''.join(text).strip(), usage
 
     def _done(self, turn, info):
-        self.store.update(turn.session_id, reply=digest(''.join(turn.segment)))
+        self.store.update(turn.session_id, reply=digest(''.join(turn.segment)), at=round(time.time(), 3))
 
     def _read(self, turn):
-        parser = ClaudeStream()
+        parser = turn.runner.parser()
         process = turn.process
+        result = False
         try:
             with open(turn.run_dir / 'stream.jsonl', 'ab', buffering=0) as raw:
                 for line in iter(process.stdout.readline, b''):
                     raw.write(line)
                     for event in parser.feed(line.decode('utf-8', 'replace')):
-                        if event[0] != 'session':
+                        if event[0] == 'session':
+                            self._session_seen(turn, event[1])
+                        else:
+                            result = result or event[0] == 'result'
                             turn.events.put(event)
         except (OSError, ValueError):
             pass
         code = process.wait()
+        if not result and turn.runner.result_on_exit and turn.live():
+            end = getattr(parser, 'end', None)
+            info = end(code) if callable(end) else None
+            if info is not None:
+                turn.events.put(('result', info))
         turn.events.put(('exit', code))
         if turn.bridge is not None:
             turn.bridge.stop()
+        if turn.approvals is not None:
+            turn.approvals.stop()
+        try:
+            turn.runner.after(turn.run)
+        except Exception:
+            log.debug('hermes-hub: clean-up after %s failed', turn.label, exc_info=True)
+
+    def _session_seen(self, turn, session):
+        if not harness_runners.sane(session):
+            return
+        turn.run.session = session
+        with self.store.lock:
+            record = self.store.get(turn.session_id)
+            if record and record.get('harness') == turn.runner.harness and record.get('session') != session:
+                self.store.update(turn.session_id, session=session)
 
     def _chat_folder(self, session_id, folder):
         home = str(Path.home())
@@ -908,28 +1137,77 @@ class Engine:
         path.mkdir(parents=True)
         return path
 
+    def _remove(self, session_id, record):
+        """A chat's harness sessions leave the harnesses' stores, with the hub's folders for it."""
+        for each in records_of(record):
+            runner = harness_runners.runner(each.get('harness'))
+            if runner is None:
+                continue
+            try:
+                runner.forget(dict(each, chat_home=str(self._chat_home(session_id, runner.harness))))
+            except Exception:
+                log.debug('hermes-hub: %s session not removed', runner.title, exc_info=True)
+        homes = self.home / DATA / 'homes' / re.sub(r'[^A-Za-z0-9-]', '-', session_id[-40:])
+        shutil.rmtree(homes, ignore_errors=True)
+        chats = (self.home / DATA / 'chats').resolve()
+        for each in records_of(record):
+            for folder in [each.get('folder')] + list(each.get('folders') or []):
+                if not folder:
+                    continue
+                path = Path(folder)
+                if path.parent.resolve() == chats:
+                    for name in ('.fake-claude.jsonl',):
+                        (path / name).unlink(missing_ok=True)
+                    try:
+                        path.rmdir()  # only when the chat left nothing there
+                    except OSError:
+                        pass
+
     def forget(self, session_ids):
-        """Chats Hermes deleted: their harness sessions go from the record (the harness keeps its own files)."""
+        """Chats Hermes deleted: their harness sessions go, from the record and from the harnesses' stores."""
         for session_id in session_ids:
             with self.lock:
                 turn = self.turns.pop(session_id, None)
             if turn is not None:
                 turn.stop('the chat was deleted')
-            self.store.drop(session_id)
+            record = self.store.drop(session_id)
+            if record:
+                self._remove(session_id, record)
+
+    def sweep(self, days=KEEP_DAYS):
+        """Chats without a turn for ``days`` lose their harness sessions (as when they are deleted)."""
+        limit = time.time() - days * 86400
+        old = [sid for sid, record in self.store.all().items()
+               if isinstance(record, dict) and float(record.get('at') or 0) < limit]
+        with self.lock:
+            old = [sid for sid in old if not (self.turns.get(sid) and self.turns[sid].live())]
+        self.forget(old)
+        return old
 
 
-def hub_lines(label, folder, folders):
-    return '\n'.join((
-        f"You are the model of the user's Hermes chat, running in {label.split(' in ', 1)[-1]}. The instructions "
+def hub_lines(runner, label, folder, folders, modes=None):
+    modes = modes or guard_kit.modes_of(None)
+    names = guard_kit.CATEGORIES
+    refused = [names[c] for c, m in modes.items() if m == 'refuse']
+    asked = [names[c] for c, m in modes.items() if m == 'ask']
+    lines = [
+        f"You are the model of the user's Hermes chat, running in {runner.title}. The instructions "
         "above are Hermes's own for this chat: follow them as its model would.",
-        "Hermes's tools are on your `hermes` MCP server (mcp__hermes__<name>). Where those instructions name a Hermes "
-        'tool (memory, skill_view, session_search, todo, clarify…), call that one; each call goes back to Hermes, '
-        'which runs it with its own rules and shows it in the chat. Use your own tools for files, the shell and the web.',
-        f"Work in {folder}. Writing outside {', '.join(folders)}, pushing, publishing, sudo, system-wide installs and "
-        'account or config changes are refused: the user does those themselves.',
-        'Your final message is your reply in the chat. Anything you leave running in the background is stopped when '
-        'you finish and will not wake you; to wait for something, say what you are waiting for and finish.',
-    ))
+        f"{runner.tool_hint} Where those instructions name a Hermes tool (memory, skill_view, session_search, todo, "
+        'clarify…), call that one; each call goes back to Hermes, which runs it with its own rules and shows it in '
+        'the chat. Use your own tools for files, the shell and the web.',
+        f"Work in {folder}; the chat's folders are {', '.join(folders)}.",
+    ]
+    if asked:
+        lines.append(f"These need the user's approval, which Hermes asks for in the chat while your call waits: "
+                     f"{'; '.join(asked)}. Shell commands also pass Hermes's own command check. When one is not "
+                     'approved, do not try it another way: say what is left for the user.')
+    if refused:
+        lines.append(f"These are refused here, and the user does them themselves: {'; '.join(refused)}.")
+    lines.append('Your final message is your reply in the chat. Anything you leave running in the background is '
+                 'stopped when you finish and will not wake you; to wait for something, say what you are waiting '
+                 'for and finish.')
+    return '\n'.join(lines)
 
 
 def _tail(run_dir, lines=4):
@@ -938,15 +1216,6 @@ def _tail(run_dir, lines=4):
     except (OSError, TypeError):
         return ''
     return ('\n\n' + '\n'.join(text)[-600:]) if text else ''
-
-
-def _uuid():
-    import uuid
-    return str(uuid.uuid4())
-
-
-def _path_with_local():
-    return os.pathsep.join([os.environ.get('PATH', ''), str(Path.home() / '.local' / 'bin')])
 
 
 # --- wiring: one engine per process, Hermes's request middleware ------------------------------------------------
@@ -1013,6 +1282,15 @@ def llm_request(**payload):
         return None
 
 
+def _list_in_background(home):
+    def run():
+        try:
+            write_catalog(home, _setting_from_ctx)
+        except Exception:
+            log.debug('hermes-hub: harness models menu not written', exc_info=True)
+    threading.Thread(target=run, name='hermes-hub-menu', daemon=True).start()
+
+
 def register(ctx):
     """Called from the plugin's register: the middleware, the menu file, and chats Hermes deletes."""
     global CTX
@@ -1025,16 +1303,12 @@ def register(ctx):
         ctx.register_hook('on_session_delete', on_session_delete)
     except Exception:
         log.debug('hermes-hub: no on_session_delete hook in this Hermes', exc_info=True)
-    try:
-        write_catalog(hermes_home())
-    except Exception:
-        log.debug('hermes-hub: harness models menu not written', exc_info=True)
+    _list_in_background(hermes_home())
     attach()
 
 
 def on_session_delete(session_id=None, reason=None, deleted_ids=None, **_):
-    """Hermes deleted chats (also when it prunes old ones, not when it archives): their harness sessions leave the
-    record. Only in a process that has an engine: the record is a file, and the next turn there reads it."""
+    """Hermes deleted chats (also when it prunes old ones, not when it archives): their harness sessions go."""
     if reason not in ('delete', 'prune'):
         return
     ids = [i for i in (deleted_ids or [session_id]) if isinstance(i, str) and i]
@@ -1042,3 +1316,7 @@ def on_session_delete(session_id=None, reason=None, deleted_ids=None, **_):
         engine().forget(ids)
     except Exception:
         log.debug('hermes-hub: deleted chats not forgotten', exc_info=True)
+
+
+def command_line(parts):
+    return ' '.join(shlex.quote(str(p)) for p in parts)
