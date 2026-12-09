@@ -1,6 +1,6 @@
 # Changelog
 
-Installed in the author's Hermes: **0.13.0** (Dec 8, with agent-routing 1.38.0). Claude Code, Codex CLI, Antigravity,
+Installed in the author's Hermes: **0.13.1** (Dec 9, on Hermes v1.0.0, with agent-routing 1.38.1). Claude Code, Codex CLI, Antigravity,
 DeepSeek Harness and OpenCode are under "Hermes hub" in the model menu; every guard category is on `ask`. Codex CLI,
 Claude Code, Antigravity and OpenCode are set up for their own sessions, each on When I ask (OpenCode's plugin
 rewritten Dec 8). No Hermes tools are switched on for those sessions.
