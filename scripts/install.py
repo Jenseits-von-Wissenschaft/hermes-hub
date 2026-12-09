@@ -10,7 +10,9 @@ Dry run by default: prints every step. Nothing changes without --apply.
 What --apply does:
 1. Back up an installed hermes-hub and config.yaml to <home>/backups/hermes-hub-<time>/ (with a manifest).
 2. Replace <home>/plugins/hermes-hub with this repository's plugin, and enable it.
-3. Refresh the desktop app's copy of the Hub page (<home>/desktop-plugins/hermes-hub/plugin.js) when the app has made
+3. Install the "Hermes hub" model provider (harness models as ordinary models of a chat, HB7) into
+   <home>/plugins/model-providers/hermes-hub-models; Hermes loads it on its next start.
+4. Refresh the desktop app's copy of the Hub page (<home>/desktop-plugins/hermes-hub/plugin.js) when the app has made
    one; the app reloads it. Otherwise the app copies plugin/desktop itself.
 It never touches a harness's config: `hermes hub setup <harness>` does that, one harness at a time, with its own
 backups. Harness hooks already set up run <home>/plugins/hermes-hub/bin/hermes-priors, so they pick up the new copy.
@@ -25,7 +27,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGIN = REPO / 'plugin' / 'hermes-hub'
+PROVIDER = REPO / 'plugin' / 'hermes-hub-models'
 NAME = 'hermes-hub'
+PROVIDER_PATH = Path('plugins') / 'model-providers' / 'hermes-hub-models'
 
 
 def hermes(home, *args):
@@ -48,7 +52,8 @@ def install(args):
         raise SystemExit(f'{home} is not a Hermes home (no config.yaml)')
     backup = home / 'backups' / f"{NAME}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
     target = home / 'plugins' / NAME
-    saved = [p for p in (Path('plugins') / NAME, Path('desktop-plugins') / NAME, Path('config.yaml'))
+    provider = home / PROVIDER_PATH
+    saved = [p for p in (Path('plugins') / NAME, PROVIDER_PATH, Path('desktop-plugins') / NAME, Path('config.yaml'))
              if (home / p).exists()]
 
     def back_up():
@@ -58,17 +63,25 @@ def install(args):
             source = home / relative
             shutil.copytree(source, destination, symlinks=True) if source.is_dir() else shutil.copy2(source, destination)
         (backup / 'manifest.json').write_text(json.dumps({'home': str(home), 'paths': [str(p) for p in saved],
-                                                          'installed_before': target.exists()}, indent=2))
+                                                          'installed_before': target.exists(),
+                                                          'provider_before': provider.exists()}, indent=2))
 
     def copy():
         if target.exists():
             shutil.rmtree(target)
         shutil.copytree(PLUGIN, target, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
 
+    def copy_provider():
+        if provider.exists():
+            shutil.rmtree(provider)
+        provider.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(PROVIDER, provider, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+
     print(f'Hermes home: {home}\n')
     step(args.apply, f"back up {', '.join(map(str, saved))} → {backup}", back_up)
     step(args.apply, f'install plugin → {target}', copy)
     step(args.apply, 'enable it in your profile', lambda: hermes(home, 'plugins', 'enable', NAME))
+    step(args.apply, f'install the "Hermes hub" model provider (harness models) → {provider}', copy_provider)
     desktop_copy = home / 'desktop-plugins' / NAME
     if (desktop_copy / '.hermes-package.json').exists():  # the desktop app's copy of the plugin's desktop half
         step(args.apply, f"refresh the desktop app's copy {desktop_copy / 'plugin.js'} (the app reloads a saved plugin.js)",
@@ -88,10 +101,13 @@ def rollback(args):
         print(f'note: harnesses are still set up ({setup}); their hooks need the plugin. Run `hermes hub undo '
               '<harness>` for each before removing the hub.')
     target = home / 'plugins' / NAME
+    provider = home / PROVIDER_PATH
 
     def restore():
         if target.exists():
             shutil.rmtree(target)
+        if provider.exists() and not manifest.get('provider_before', True):
+            shutil.rmtree(provider)
         for relative in manifest['paths']:
             source, destination = backup / relative, home / relative
             if destination.is_dir() and not destination.is_symlink():

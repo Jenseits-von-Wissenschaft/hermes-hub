@@ -3,6 +3,38 @@
 Installed in the author's Hermes: **0.11.0** (Dec 7, with agent-routing 1.34.0). Codex CLI, Claude Code, Antigravity and OpenCode are set up, each
 on When I ask. No Hermes tools are switched on.
 
+## 0.12.0 (2026-12-08): coding harnesses as ordinary models of a Hermes chat (HB7)
+
+You asked for the harness models to act like normal models in Hermes, with your Hermes priors, skills, plugins and
+memory, and not as Kanban jobs. Your choices (Dec 8): they live in the hub and routing's orchestrator retires; Hermes
+tools run as real tool calls; picking one just starts it, like any model; and the guard routing's orchestrator turns
+had stays for the harness's own tools, with asking you in the chat to come later.
+
+- **A new provider, "Hermes hub", in Hermes's model menu**, with the Claude Code routes of your model map (Opus 5.5,
+  Sonnet 5.5, Fable 5.2 in Claude Code; without agent-routing, Opus and Sonnet). Pick one and talk: no
+  `/routing orchestrate`, no question first. It works in the desktop, in terminal chats and over the gateway.
+- **No Kanban, no worker.** Claude Code runs inside the chat's own turn: it starts at once, its words stream as they
+  come, and your stop in Hermes stops it. Its session is kept per chat and continued on your next message.
+- **Your Hermes context, as Hermes gives it to any model:** Hermes's system prompt for the chat (working style,
+  memory files, skills index, context files) and your message with Hindsight's recall for it. Hermes keeps the
+  transcript, so Hindsight retains the chat as for any model.
+- **Hermes tools are real tool calls.** Memory, skills, session search, Hindsight, your plugins' tools, routing's
+  `routing_workflow` (so the chat's harness model is routing's master as any model is): when Claude Code calls one,
+  Hermes runs it with its own approvals and hooks and shows it in the chat, and Claude Code carries on with the
+  result. Its own tools (shell, files, web, subagents) show as thinking.
+- **Hermes's side jobs work as for any model:** chat titles, compression and session-search summaries go to the
+  chat's model; the hub answers them with a quick one-off run of the harness (no tools, no session kept). A title
+  takes about 3 seconds.
+- **A chat that had a Routing orchestrator session in Claude Code continues that session here**, in the folder it
+  worked in.
+- **The guard:** writing outside the chat's folders, pushing, publishing, sudo, system-wide installs and account or
+  config changes are refused (harness_kit 0.6.0, `guard.py`). Whatever Claude Code leaves running in the background
+  after its reply is stopped 30 seconds later.
+- `scripts/install.py` installs the provider into `plugins/model-providers/hermes-hub-models` (backed up and rolled
+  back with the rest).
+- Codex CLI, Antigravity, DeepSeek Harness, Kimi Code and OpenCode follow; until then they stay under "Routing
+  orchestrator".
+
 ## 0.11.0 (2026-12-07): turning the hub on no longer waits for the recall
 
 - **"use my Hermes hub" answers at once.** Turning the hub on gave the memory files only after a Hindsight recall of

@@ -34,6 +34,10 @@ Version 0.9.1 · Hermes 0.23.0 or later · macOS or Linux
 - **Your routed work, from the session.** The session sees each routed workflow, its steps, their models and states,
   and what changed since it last looked. It can propose work for routing, send a note to a routed step, or propose
   stopping or restarting one. Only you start or stop anything, by typing a command in Hermes.
+- **A coding harness as the model of a Hermes chat (0.12.0).** Pick "Opus 5.5 in Claude Code" under **Hermes hub**
+  in Hermes's model menu and talk as with any model: Claude Code does the work in the chat's folder, with Hermes's
+  system prompt, your Hindsight recall, and Hermes's own tools (memory, skills, session search, your plugins'
+  tools) as real tool calls in the chat. Its session is kept and continued on your next message; your stop stops it.
 - **One command per harness, and one to undo it.** `hermes hub setup <harness>` backs up and writes what that harness
   needs; `hermes hub undo <harness>` restores it, keeping any change you made since.
 
@@ -86,6 +90,12 @@ use my Hermes hub: what did we decide about the cache layer in this repo?
 The priors come with that prompt and the hub stays on for the session. "with", "via", "ask", "consult", "check"
 also work, as long as it says **my** Hermes hub. **"stop using my Hermes hub"** turns it off for the rest of the
 session.
+
+**Talk to a harness model in Hermes.** In the desktop, a terminal chat or a gateway chat, pick a model under
+**Hermes hub** (for example `Opus-5.5-in-Claude-Code`), or `hermes chat --provider hermes-hub -m
+Sonnet-5.5-in-Claude-Code`. Claude Code works in the chat's project folder (else a folder of its own), refuses
+pushing, publishing and writes outside that folder, and stops whatever it leaves running 30 seconds after its reply.
+The menu lists the Claude Code routes of agent-routing's model map; other harnesses follow.
 
 **Choose per harness.** Off, When I ask or Always, applied at once, with no setup and no restart:
 
@@ -147,6 +157,7 @@ Harness names: `codex-cli` (or `codex`), `claude-code` (or `claude`), `antigravi
 | CLI `hermes hub` | Status, priors, setup, undo, use, tools |
 | Command `/hub` | Status for a chat and, as `/hub json`, for the desktop Hub page |
 | Desktop plugin | The Hub page |
+| Provider "Hermes hub" | `plugins/model-providers/hermes-hub-models`: harness models in Hermes's model menu; `hub/models.py` runs each chat's turn in the harness (HB7) |
 | `harness_kit` | The harness code shared with agent-routing; the master copy is here, routing pins a copy |
 
 ### Hooks per harness
@@ -243,8 +254,8 @@ Under `~/.hermes/plugin-data/hermes-hub/`:
 
 ### Status and what's next
 
-Codex CLI, Claude Code, Antigravity and OpenCode are supported, and hub sessions are kept in Hermes's memory
-(0.10.0, HB4). Next: more harnesses as they become usable. See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
+Codex CLI, Claude Code, Antigravity and OpenCode are supported, hub sessions are kept in Hermes's memory
+(0.10.0, HB4), and Claude Code is a model of Hermes chats (0.12.0, HB7). Next: the other harnesses as chat models. See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ### Development
 

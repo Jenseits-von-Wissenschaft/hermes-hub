@@ -397,6 +397,71 @@ returned: `h-8b235da3` was pending, then withdrawn, 0.01 s each, $0.006. Routing
 folder; the proposal was never shown in Hermes (withdrawn before any Hermes turn) and never started. `/routing
 handoff <id>` was not typed: starting one is the user's.
 
+## HB7: harness models as ordinary models of a Hermes chat (0.12.0, 2026-12-08)
+
+### Why
+
+The user, Dec 8, after a Routing orchestrator turn hung for an hour and a half: the harness models should not be
+orchestrators that start a turn on Kanban; each "acts like a normal model that, though running in their harnesses,
+could be interacted with in Hermes, gets Hermes priors, skills, plugins, and memory (Hindsight)".
+
+What Kanban gave a chat turn: two worker processes per message, a poll every second, heartbeats and a day-long
+ceiling to keep the card alive (which let a background watcher hold a reply back), a lane shared with routed steps,
+and no survival of a gateway restart. Routed steps keep Kanban: they are background work.
+
+### Alternatives weighed
+
+1. **The harness inside the provider call (chosen).** A child of the chat's own turn, stopped by the user's stop,
+   its session continued on the next message.
+2. Hermes's ACP client (`agent/acp_client.py`, used for Copilot): a fresh agent session per request with the whole
+   chat each time, and Hermes tool calls parsed from text. No kept session, no cache.
+3. One long-lived harness process per chat: the user chose restart-per-message in routing 1.35.0, and the
+   provider's cache makes a restart cheap.
+4. A daemon that outlives the gateway: more machinery, while no Hermes turn survives a restart either.
+
+### The user's answers (Dec 8)
+
+- Place: the hub; routing's orchestrator retires (its "Routed step" chat and harness-step plumbing stay).
+- Hermes tools: real Hermes tool calls (shown in the chat, Hermes's approvals and hooks), not a quiet side bridge.
+- Starting: like any model, no per-chat question.
+- The harness's own tools: the orchestrator turns' guard now; asking the user in the chat later.
+
+### Built (slice 1: Claude Code)
+
+- `plugin/hermes-hub-models`: the provider "Hermes hub" (`plugins/model-providers/hermes-hub-models`). A chat's call
+  carries `metadata['hermes_hub']` from the hub's `llm_request` middleware. A call without it is a side job Hermes
+  sends to the chat's model as for any model (a title, compression, a session-search summary): `Engine.side_job` runs
+  the harness once with no tools (`--tools ""`), no session (`--no-session-persistence`), Hermes's prompt for the job as
+  the system prompt, at low effort. `SUPPORTS_HERMES_TOOL_CALLS = False` keeps Hermes's background reviews from
+  re-running a harness.
+- `hub/models.py`: the engine. Hermes's system prompt goes to `--append-system-prompt` on every call; the user's
+  message goes in as Hermes sent it (the `<memory-context>` recall included, images as image blocks). Hermes's tools
+  for the chat, less `NATIVE` (shell, files, code, web, subagents), are the run's MCP server `hermes` (the kit's
+  bridge and proxy). A call of one pauses the harness: the model call ends with that tool call, Hermes runs it, and
+  the next model call's tool result goes back to the waiting harness (`Turn.answer`); calls made together come back
+  together. Partial messages stream (`--include-partial-messages`). The user's stop (Hermes closes the stream) stops
+  the run; its session is kept. A retried call re-attaches to the run; a new message stops an unfinished one.
+- Sessions: `plugin-data/hermes-hub/models/sessions.json`, one per chat, continued with `--resume` in the same folder;
+  a new one is told the chat so far, a continued one what another model said meanwhile. A chat's kept Routing
+  orchestrator session of the same harness is taken over (routing 1.37.0 lets go of it and never deletes it).
+- Folder: the chat's own (its project, or the terminal's folder; not the home folder), else one of its own under
+  `plugin-data/hermes-hub/models/chats/`.
+- harness_kit 0.6.0 `guard.py`: routing's rough rules plus `hermes gateway restart|stop`, and writes only in the
+  chat's folders. Only `HOME`, `PATH` and the like reach the harness, never Hermes's keys.
+
+### Checked (Dec 8, a throwaway Hermes home, Sonnet 5.5 in Claude Code)
+
+`hermes chat -q` asked it to add a note with Hermes's memory tool: the transcript shows the user's message, an
+assistant message with the `memory` tool call, its result, and "probe ok"; the note was in that home's MEMORY.md.
+A second message with `--resume` continued the same Claude Code session (it named the fruit it had picked).
+Hermes's title generator, run in that home, titled a chat "Plan three-day Dolomites hiking trip in late June" in
+2.6 s through the side job, and left no Claude Code session behind.
+
+### Next
+
+Codex CLI, then Antigravity, DeepSeek Harness, Kimi Code and OpenCode; asking the user in the chat for the guard's
+refusals; then routing's orchestrator code goes.
+
 ## Steering from sessions (0.9.0 with routing 1.27.0, 2026-12-05)
 
 ### The choice

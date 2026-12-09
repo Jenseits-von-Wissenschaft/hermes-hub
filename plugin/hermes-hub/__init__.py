@@ -10,4 +10,9 @@ def register(ctx):
     except Exception:  # an older Hermes without register_command: the page says so
         pass
     runtime.start(ctx)  # the gateway only: the hub's servers for the user's sessions (HB3)
+    try:  # HB7: harness models as ordinary models of a Hermes chat, in every process that runs chats
+        from .hub import models
+        models.register(ctx)
+    except Exception:
+        pass
     return result

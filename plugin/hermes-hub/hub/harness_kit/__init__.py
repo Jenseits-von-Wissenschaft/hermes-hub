@@ -12,10 +12,12 @@ The master copy lives in hermes-hub (``plugin/hermes-hub/hub/harness_kit``). age
 - ``priors``: the Hermes priors (working style, memory files, a Hindsight recall for the work) and Hindsight recall.
 - ``places``: the MCP server entry each harness reads, and what its session and prompt hooks print, in its own shape.
 - ``redact``: secret-looking text masked before it leaves Hermes.
+- ``guard``: the PreToolUse guard for a harness that runs a Hermes chat (hermes-hub's harness models): no
+  writes outside the chat's folders, no pushing, publishing, sudo, system-wide installs or config changes.
 
 Rules for this package: standard library and Hermes's own modules only, and never an import of the plugin that
 carries it (each carrying plugin's tests check both), so the same files can move between plugins unchanged.
 """
-# 0.5.0: OpenCode (its MCP entry and what the hub's OpenCode plugin reads); 0.4.2: memory servers' tools that change memory are never served; 0.4.1: a backlog of 128;
+# 0.6.0: guard (hermes-hub's harness models); 0.5.0: OpenCode (its MCP entry and what the hub's OpenCode plugin reads); 0.4.2: memory servers' tools that change memory are never served; 0.4.1: a backlog of 128;
 # 0.4.0: the proxy outlives a server restart and forwards _meta
-VERSION = '0.5.0'
+VERSION = '0.6.0'

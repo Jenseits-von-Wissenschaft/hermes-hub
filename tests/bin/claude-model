@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Stand-in for `claude -p` as a Hermes hub model (HB7): Claude Code's stream-json with partial messages (shapes from a
+live probe on 2026-12-08), its session kept under CLAUDE_CONFIG_DIR/projects, and Hermes tools called over the run's
+bridge socket as the kit's proxy forwards them.
+
+The user's words pick the behaviour: "use tool <name>" calls that Hermes tool and says what came back; "hang" waits;
+"linger" leaves a background command running after its reply. Every run logs its arguments, words and environment
+names to .fake-claude.jsonl in its working folder.
+"""
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+args = sys.argv[1:]
+value = lambda flag: args[args.index(flag) + 1] if flag in args else None
+message = json.loads(sys.stdin.readline())
+blocks = message['message']['content']
+text = ''.join(b.get('text', '') for b in blocks if b.get('type') == 'text')
+session = value('--session-id') or value('--resume')
+with open('.fake-claude.jsonl', 'a') as log:
+    log.write(json.dumps({'args': args, 'text': text, 'blocks': [b.get('type') for b in blocks],
+                          'env': sorted(os.environ), 'cwd': os.getcwd()}) + '\n')
+root = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+store = root / 'projects' / re.sub(r'[^A-Za-z0-9]', '-', os.getcwd())
+store.mkdir(parents=True, exist_ok=True)
+if session:
+    (store / f'{session}.jsonl').open('a').write(json.dumps({'type': 'user', 'sessionId': session}) + '\n')
+
+
+def emit(obj):
+    print(json.dumps(obj), flush=True)
+
+
+def say(words, mid):
+    emit({'type': 'stream_event', 'event': {'type': 'message_start', 'message': {'id': mid}}, 'parent_tool_use_id': None})
+    emit({'type': 'stream_event', 'event': {'type': 'content_block_delta', 'index': 0,
+                                            'delta': {'type': 'text_delta', 'text': words}}, 'parent_tool_use_id': None})
+    emit({'type': 'assistant', 'message': {'id': mid, 'content': [{'type': 'text', 'text': words}]},
+          'parent_tool_use_id': None})
+
+
+emit({'type': 'system', 'subtype': 'init', 'session_id': session, 'model': value('--model')})
+if 'hang' in text:
+    say('Working on it.', 'm0')
+    time.sleep(120)
+if 'use tool' in text:
+    name = text.split('use tool', 1)[1].split()[0]
+    emit({'type': 'assistant', 'parent_tool_use_id': None, 'message': {'id': 'm1', 'content': [
+        {'type': 'thinking', 'thinking': 'Hermes has that tool.'},
+        {'type': 'tool_use', 'id': 'tu0', 'name': 'Bash', 'input': {'command': 'ls'}},
+        {'type': 'tool_use', 'id': 'tu1', 'name': 'mcp__hermes__' + name, 'input': {'q': 'x'}}]}})
+    server = json.load(open(value('--mcp-config')))['mcpServers']['hermes']
+    spec = json.load(open(server['args'][-1]))
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.connect(spec['socket'])
+        conn.sendall((json.dumps({'token': spec['token'], 'name': name, 'arguments': {'q': 'x'}}) + '\n').encode())
+        data = b''
+        while not data.endswith(b'\n'):
+            data += conn.recv(65536)
+    say(f"Hermes said: {json.loads(data)['result']}", 'm2')
+elif '--tools' in args:
+    say(f"Title: {text.split()[-1]}", 'm1')
+else:
+    say(f'Reply to: {text[-60:]}', 'm1')
+emit({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'done', 'session_id': session,
+      'total_cost_usd': 0.01, 'usage': {'input_tokens': 3, 'cache_creation_input_tokens': 10,
+                                        'cache_read_input_tokens': 100, 'output_tokens': 7}})
+if 'linger' in text:
+    left = subprocess.Popen(['sleep', '300'], start_new_session=True)
+    Path('.fake-background.pid').write_text(str(left.pid))
+while sys.stdin.readline():
+    pass
+if 'linger' in text:
+    time.sleep(300)  # Claude Code waits on a background command before it exits

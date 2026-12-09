@@ -5,7 +5,8 @@
 - ``harnesses``: ``hermes hub setup <harness>`` and ``--undo``: the hook (and, for Claude Code and Antigravity, the
   plugin carrying it) written into each harness's own config, with backups.
 - ``cli``: the ``hermes hub`` command.
+- ``models``: harness models as ordinary models of a Hermes chat (HB7; the provider is plugin/hermes-hub-models).
 - ``harness_kit``: the master copy of the harness code shared with agent-routing.
 """
-VERSION = '0.11.0'
+VERSION = '0.12.0'
 NAME = 'hermes-hub'
