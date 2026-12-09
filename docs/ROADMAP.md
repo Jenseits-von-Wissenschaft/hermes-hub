@@ -506,8 +506,29 @@ Hermes models", or else a path for the user to choose which models show.
 
 ### Checked
 
-Unit tests with a fake for each harness (hub 125, routing 511). Probes of each CLI in scratch folders (Codex 0.171.0,
+Unit tests with a fake for each harness (hub 126, routing 511). Probes of each CLI in scratch folders (Codex 0.171.0,
 Antigravity 1.5.24, DeepSeek Harness 0.2.2-rc.5, OpenCode 2.0.32); their sessions were deleted after.
+
+### Installed and checked live (Dec 8, 23:04–23:34, the user's real Hermes)
+
+Installed with routing 1.38.0 (backups under `~/.hermes/backups/hermes-hub-20261209T035812Z` and
+`agent-routing-20261209T035814Z`, then the fixes below reinstalled; the user's OpenCode plugin rewritten by
+`hermes hub setup opencode`, with a copy in `hermes-hub-opencode-plugin-20261209T035839Z`). Hidden terminal chats in
+scratch folders, one per harness, each asked to call `skills_list` and answer with the count: GPT 6.2 Sol in Codex
+CLI, Gemini 4 Carbon in Antigravity, DeepSeek Flash in DeepSeek Harness, DeepSeek Flash in OpenCode and Haiku 5.5 in
+Claude Code all answered "114". Codex's second message continued its thread, and Hermes's prompt reached it once (on
+resume Codex repeats only its own skills note). Every chat got a title from the side job.
+
+- **Found and fixed:** Antigravity loaded the user's own `hermes-hub` plugin in the chat's run, and its session
+  server (refusing until "use my Hermes hub") took the name `hermes-hub_hermes`. The per-chat plugin is now
+  `hermes-hub-chat`, and `bin/hermes-tools` lists nothing under `HERMES_ROUTED_STEP`; the recheck answered "114".
+- **Claude Code's list** inside the gateway is Hermes's whole Anthropic list (17 ids); now one row per model, in
+  family order, without dated ids.
+- **Guard:** asked to run `echo hb8 > <a file outside the chat's folder>`, Claude Code's call went to Hermes's
+  command check, which flagged it and refused it as single-query mode refuses its own terminal; nothing was written.
+- **Cleanup:** deleting the seven chats removed both Antigravity conversations, the Claude Code project folders,
+  DeepSeek Harness's cache entry, the Codex and DeepSeek homes and OpenCode's session; the hub's run logs of a
+  deleted chat now go too. Hindsight kept nothing from the checks.
 
 ## Steering from sessions (0.9.0 with routing 1.27.0, 2026-12-05)
 
