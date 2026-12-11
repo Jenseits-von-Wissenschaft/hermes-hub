@@ -49,13 +49,21 @@ import sys
 import tempfile
 import threading
 import time
+import types
 from pathlib import Path
 
+from . import VERSION
 from . import runners as harness_runners
 from .harness_kit import guard as guard_kit
 from .harness_kit import places
 from .harness_kit import server as kit
+from .leash import Leash, descendants
 from .runners import LADDER, NATIVE, Run, pretty
+
+try:
+    import fcntl
+except ImportError:  # Windows: one process at a time is all that is promised there
+    fcntl = None
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +71,8 @@ PROVIDER = 'hermes-hub'
 DATA = Path('plugin-data') / 'hermes-hub' / 'models'
 CATALOG = Path('plugin-data') / 'hermes-hub' / 'models.json'  # the menu, and the harnesses served (routing reads it)
 SESSIONS = 'sessions.json'
+STEPS = DATA / 'steps'  # what a routed step's run showed, one file per Kanban card (agent-routing reads it)
+STEP_EVIDENCE_SECONDS = 5  # how long to wait for the first sign of the model that answered
 ROUTING_LEDGER = Path('plugin-data') / 'agent-routing' / 'ledger.db'
 ROUTING_FOLDERS = Path('plugin-data') / 'agent-routing' / 'orchestrators'
 DEFAULT_ROUTES = (('claude-code', 'claude-opus-5-5'), ('claude-code', 'claude-sonnet-5-5'))
@@ -74,10 +84,15 @@ IDLE_SECONDS = 1800  # a turn nobody has read for this long (Hermes gave up betw
 TOOL_BATCH_SECONDS = 0.3  # tool calls the harness makes together come back to Hermes together
 EARLIER_CHARS = 40_000
 KEEP_RUNS = 40
+ENDED = 'ended'  # in a run's folder once its harness has exited
 KEEP_DAYS = 30  # a chat without a turn for this long loses its harness sessions (routing's 30 days, 1.35.0)
+STEP_DAYS = 3  # a routed step's harness session is never continued once its card is over: kept this long to look into
 CATALOG_SECONDS = 3600  # the menu is listed again this often (some harnesses ask their servers)
 SIDE_SECONDS = 180  # a side job (title, compression) answers within this
 SIDE_CHARS = 400_000
+CHECK_SYSTEM = 'You run one small check for agent-routing.'  # a model routing is about to put in its map
+CHECK_FILE = 'check.md'
+CHECK_TASK = f'Write {CHECK_FILE} in your working folder containing one line: OK. Nothing else.'
 REVIEW_PROMPT = 'Review the conversation above and '  # Hermes's background reviews (agent/background_review.py)
 REVIEW_REPLY = "Nothing to save from this chat's model: its work runs in a harness session, which keeps its own record."
 HERMES_PREFIX = 'mcp__hermes__'
@@ -139,11 +154,35 @@ def routes(home):
     return default_routes()
 
 
+def step_support():
+    """{harness: true, or why not}: which harnesses run a routed step under routing's rules (agent-routing 1.40)."""
+    return {r.harness: r.step_refusal() or True for r in harness_runners.runners()}
+
+
+def in_kanban():
+    """This process works one Kanban card: the menu and the clean-up are the gateway's to do."""
+    return bool(os.environ.get('HERMES_KANBAN_TASK'))
+
+
+def outdated():
+    """This process loaded the hub before it was updated (a terminal chat left open over an update)."""
+    try:
+        found = re.search(r"^VERSION = '([^']+)'", Path(__file__).with_name('__init__.py').read_text(), re.M)
+    except OSError:
+        return False
+    return bool(found) and found.group(1) != VERSION
+
+
 def write_catalog(home, setting=None):
     """List the menu (the provider reads it), and the harnesses served here (agent-routing leaves them out)."""
     path = Path(home) / CATALOG
+    if outdated():  # its list would lack what the installed hub writes (Dec 11: 0.13.1 dropped ``steps`` every hour)
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            pass
     rows = list_routes(setting) or default_routes()
-    data = {'schema': 2, 'harnesses': sorted(harness_runners.MODULES), 'routes': rows}
+    data = {'schema': 2, 'harnesses': sorted(harness_runners.MODULES), 'routes': rows, 'steps': step_support()}
     try:
         if path.is_file() and json.loads(path.read_text()) == data:
             return data
@@ -206,13 +245,40 @@ def resolve(home, model, effort=None):
 
 # --- sessions ---------------------------------------------------------------------------------------------------
 
+class FileLock:
+    """A lock for this process's threads and, while held, for the other processes that write the same file: since
+    Hermes 1.0 every chat's turn and every routed step runs in a process of its own."""
+
+    def __init__(self, path):
+        self.path, self.inner, self.depth, self.handle = Path(path), threading.RLock(), 0, None
+
+    def __enter__(self):
+        self.inner.acquire()
+        self.depth += 1
+        if self.depth == 1 and fcntl is not None:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.handle = open(self.path, 'a')
+                fcntl.flock(self.handle, fcntl.LOCK_EX)
+            except OSError:
+                self.handle = None
+        return self
+
+    def __exit__(self, *exc):
+        self.depth -= 1
+        if self.depth == 0 and self.handle is not None:
+            self.handle.close()  # closing releases the lock
+            self.handle = None
+        self.inner.release()
+
+
 class Store:
     """Each chat's harness sessions: {session_id: {harness, session, folder, folders, model, reply, system, from, at,
     past: {harness: {the same, for a harness the chat used before}}}}."""
 
     def __init__(self, home):
         self.path = Path(home) / DATA / SESSIONS
-        self.lock = threading.RLock()
+        self.lock = FileLock(self.path.with_suffix('.lock'))
 
     def _read(self):
         try:
@@ -303,6 +369,34 @@ def routing_rows(home, session_id):
         except (ValueError, AttributeError):
             continue
         out.append((str(orch_id), provider, str(session), last, project))
+    return out
+
+
+def routing_sessions(home, *, chats=None, before=None):
+    """Harness sessions agent-routing's orchestrators left (they ended with routing 1.38, and 1.40 runs no harness):
+    of deleted ``chats``, or not used since ``before``. [(chat, provider, {session, folder})]"""
+    path = Path(home) / ROUTING_LEDGER
+    if not path.is_file():
+        return []
+    try:
+        db = sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=2)
+        try:
+            rows = db.execute('SELECT orch_id, session_id, route_json, harness_session, MAX(created_at, '
+                              'COALESCE(started_at, 0), COALESCE(ended_at, 0)) FROM orchestrators WHERE '
+                              'harness_session IS NOT NULL').fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+    out = []
+    for orch_id, chat, route_json, session, used in rows:
+        if chat not in chats if chats is not None else float(used or 0) >= before:
+            continue
+        try:
+            provider = json.loads(route_json or '{}').get('provider')
+        except (ValueError, AttributeError):
+            continue
+        out.append((chat, provider, {'session': str(session), 'folder': str(Path(home) / ROUTING_FOLDERS / str(orch_id))}))
     return out
 
 
@@ -543,25 +637,6 @@ class Pending:
         self.done, self.result = threading.Event(), None
 
 
-def descendants(pid):
-    """Every process below ``pid``, deepest first (a harness starts its shells in sessions of their own)."""
-    try:
-        listing = subprocess.run(['ps', '-A', '-o', 'pid=,ppid='], capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    children = {}
-    for line in listing.splitlines():
-        parts = line.split()
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-            children.setdefault(int(parts[1]), []).append(int(parts[0]))
-    found, todo = [], [pid]
-    while todo:
-        for child in children.get(todo.pop(), ()):
-            found.append(child)
-            todo.append(child)
-    return found[::-1]
-
-
 def stop_process(process, grace=(5, 5)):
     """Interrupt the harness (its session is kept), then end it and whatever it left running."""
     left = descendants(process.pid)
@@ -583,6 +658,141 @@ def stop_process(process, grace=(5, 5)):
             pass
 
 
+def same_model(used, wanted):
+    """Harnesses may add a date or a context suffix to a model id ('claude-opus-5-5-20261001', '…[1m]')."""
+    used = re.sub(r'\[[^\]]*\]$', '', str(used or ''))
+    return used == wanted or re.fullmatch(re.escape(str(wanted)) + r'-\d{8}', used) is not None
+
+
+class Step:
+    """A routed step (agent-routing): what routing granted, and the record of the run routing checks it by.
+
+    Routing sends it with every model call of a step on a hub model: ``task`` (the Kanban card), ``tools`` (the Hermes
+    tools the step was granted), ``folders`` (where it may write, its own first) and ``effort``. The run follows the
+    step, not the user's guard settings: nobody is there to ask, so everything the guard would ask about is refused.
+    The record says which models answered; a request off the route ends the run, with the reason in ``problem``."""
+
+    def __init__(self, home, sent):
+        self.task = str(sent.get('task') or '')
+        if not re.fullmatch(r'[0-9A-Za-z_-]{1,64}', self.task):
+            raise StartError('the routed step names no card, so nothing ran.')
+        self.tools = [str(t) for t in sent.get('tools') or []]
+        self.folders = [str(Path(str(f)).resolve()) for f in sent.get('folders') or [] if f]
+        if not self.folders or not Path(self.folders[0]).is_dir():
+            raise StartError('the routed step names no folder to work in, so nothing ran.')
+        self.effort = sent.get('effort') or None
+        self.path = Path(home) / STEPS / f'{self.task}.json'
+        self.lock = threading.Lock()
+        self.model, self.models, self.problem, self.fields = None, [], None, {}
+        self.shown = 0.0  # when `heard` last wrote the record
+        self.reply = None  # the harness's reply so far, until a new one begins
+        self.checked = False  # whether the guard is known to run before this run's tool calls
+        try:  # a card whose run was stopped stays stopped: Hermes asks its model again when a worker did not finish
+            earlier = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            earlier = {}
+        if isinstance(earlier, dict) and earlier.get('problem'):
+            self.problem = str(earlier['problem'])
+
+    def save(self, **fields):
+        with self.lock:
+            self.fields.update(fields)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(f'.{os.getpid()}.tmp')
+            tmp.write_text(json.dumps(dict(self.fields, schema=1, task=self.task, models=self.models,
+                                           problem=self.problem, at=round(time.time(), 3)), indent=2))
+            os.replace(tmp, self.path)
+
+    def fail(self, problem):
+        self.problem = self.problem or problem
+        self.save(state='refused')
+        return self.problem
+
+    def heard(self, kind, piece):
+        """What the harness said, thought and did, for routing's live view of the step: a reply per line of
+        ``steps/<task>.jsonl`` (its thought and text, then the tools it called), and its latest tool in the record."""
+        piece = str(piece or '')
+        sub = piece.lstrip().startswith('↳ ')
+        called = re.match(r'\s*(?:↳ )?→ ([^\n]*)', piece)
+        with self.lock:
+            if sub or (self.reply and self.reply.get('tools') and not called):
+                self._kept()
+            if not self.reply:
+                self.reply = {'at': round(time.time(), 3), 'agent': 'subagent' if sub else 'main', 'thought': '',
+                              'text': '', 'tools': []}
+            if called:
+                name, _, about = called.group(1).partition(': ')
+                self.reply['tools'].append({'tool': name.strip(), 'detail': about.strip()})
+            else:
+                self.reply['text' if kind == 'text' or sub else 'thought'] += piece.replace('↳ ', '', 1) if sub else piece
+            if sub:
+                self._kept()
+        if called:
+            self.fields.update(last=called.group(1)[:200], calls=self.fields.get('calls', 0) + 1)
+            if time.time() - self.shown >= 2:
+                self.shown = time.time()
+                self.save()
+
+    def _kept(self):
+        reply, self.reply = self.reply, None
+        if not reply or not (reply['thought'].strip() or reply['text'].strip() or reply['tools']):
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.path.with_suffix('.jsonl'), 'a') as handle:
+                handle.write(json.dumps(dict(reply, thought=reply['thought'].strip()[:20000],
+                                             text=reply['text'].strip()[:20000])) + '\n')
+        except OSError:
+            pass
+
+    def flush(self):
+        """The reply so far goes on record: the harness waits for Hermes, or is done."""
+        with self.lock:
+            self._kept()
+
+    def saw(self, pairs):
+        """Model requests the run's evidence names, (model, effort or None) each. The first off the route, or None."""
+        fresh = False
+        for model, effort in pairs:
+            if model not in self.models:
+                self.models.append(model)
+                fresh = True
+            if self.problem is None and not same_model(model, self.model):
+                self.problem = f'a model call went to {model} instead of {self.model}'
+            if self.problem is None and effort and self.effort and effort != self.effort:
+                self.problem = f'a model call ran at effort {effort} instead of {self.effort}'
+        if fresh or self.problem:
+            self.save(**({'state': 'refused'} if self.problem else {}))
+        return self.problem
+
+
+def evidence_lines(path):
+    found = []
+    try:
+        lines = Path(path).read_text().splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            found.append(item)
+    return found
+
+
+def evidence_models(path):
+    """(model, effort) pairs the guard's hook recorded: every call that names one."""
+    return list(dict.fromkeys((str(item['model']), item.get('effort')) for item in evidence_lines(path)
+                              if item.get('model')))
+
+
+def guard_ran(path):
+    """Whether the guard decided a tool call of this run. A harness that skips its hook says nothing of it."""
+    return any(item.get('kind') == 'tool' for item in evidence_lines(path))
+
+
 class Turn:
     """One user message's run of the harness, across the model calls its Hermes tool calls take."""
 
@@ -592,11 +802,11 @@ class Turn:
         self.pending, self.answered = {}, set()
         self.state = 'running'  # running | awaiting (Hermes runs its tool calls) | done | stopped
         self.process = self.bridge = self.approvals = self.run = self.runner = None
-        self.run_dir = None
+        self.run_dir = self.step = None  # step: a routed step's ``Step``
         self.lock = threading.Lock()
         self.touched = time.time()
         self.segment = []  # the text since the last tool call: the reply Hermes stores last
-        self.on_done = None
+        self.on_done = self.leash = None  # leash: ends the harness when this process is gone (leash.py)
 
     def live(self):
         return self.state in ('running', 'awaiting')
@@ -658,6 +868,8 @@ class Turn:
                 self.state = 'done'
         if self.approvals is not None:
             self.approvals.stop()
+        if self.leash is not None:
+            self.leash.replied()
         process = self.process
         if process is not None and process.stdin is not None:
             try:
@@ -694,16 +906,17 @@ class Engine:
         self.gate = gate or hermes_gate
         self.now = now
         self.swept = 0.0
+        self.replaced = False  # Hermes loaded the plugin again: the next engine has the turns
         threading.Thread(target=self._reap, name='hermes-hub-models', daemon=True).start()
 
     def _reap(self):
-        while True:
+        while not self.replaced:
             time.sleep(60)
             with self.lock:
                 idle = [t for t in self.turns.values() if t.live() and time.time() - t.touched > IDLE_SECONDS]
             for turn in idle:
                 turn.stop('nobody read this turn for half an hour')
-            if time.time() - self.swept > CATALOG_SECONDS:
+            if not in_kanban() and time.time() - self.swept > CATALOG_SECONDS:
                 self.swept = time.time()
                 try:
                     self.sweep()
@@ -784,7 +997,11 @@ class Engine:
                 elif kind == 'approval':
                     yield from self._approve(turn, event[1])
                     last = time.time()
+                elif kind == 'violation':  # a call the guard refused ran all the same (DeepSeek Harness's bridge)
+                    self._end_step(turn, f'the harness ran a refused call: {event[1]}')
                 elif kind == 'tool':
+                    if turn.step is not None and self._step_problem(turn, event[1].name == 'kanban_complete', True):
+                        continue  # the run is stopped: its call is never handed to Hermes
                     calls, until = [event[1]], time.time() + TOOL_BATCH_SECONDS
                     while time.time() < until:
                         try:
@@ -804,13 +1021,20 @@ class Engine:
                         if turn.state == 'running':
                             turn.state = 'awaiting'
                     ended = True
+                    if turn.step is not None:
+                        turn.step.flush()
                     yield 'tool_calls', [(c.id, c.name, json.dumps(c.arguments)) for c in calls]
                     yield 'stop', None
                     return
                 elif kind == 'result':
                     info = event[1]
+                    if turn.step is not None and self._step_problem(turn):
+                        continue
                     ended = True
                     turn.finished(info)
+                    if turn.step is not None:
+                        turn.step.flush()
+                        turn.step.save(state='ended' if info['ok'] else 'failed')
                     if not info['ok'] and not turn.segment:
                         yield 'text', f"Hermes hub: {turn.label} stopped with an error: {info['text'][:500]}"
                     elif info['ok'] and not turn.segment and info.get('text'):
@@ -833,6 +1057,39 @@ class Engine:
         finally:
             if not ended:  # Hermes closed the stream: the user stopped this turn
                 turn.stop('the user stopped this turn')
+
+    def _step_problem(self, turn, finishing=True, called=False):
+        """Why a routed step must stop here, or None (its run is stopped then), by everything that names a model so
+        far: the stream, the guard's hook, the harness's own records. A step that is ``finishing`` (it completes its
+        card, or replies) must have shown its model: none after a few seconds counts as off its route. One that
+        ``called`` a tool must have passed the guard first, or nothing held it to its rules."""
+        until = time.time() + STEP_EVIDENCE_SECONDS
+        evidence = turn.run_dir / 'evidence.jsonl'
+        if called and not turn.step.checked:
+            while not guard_ran(evidence) and time.time() < until:
+                time.sleep(0.2)
+            turn.step.checked = guard_ran(evidence)
+            if not turn.step.checked:
+                problem = (f"{turn.runner.title} called a tool without the step's guard (its hook did not run), so "
+                           'nothing held it to the step\'s rules')
+                self._end_step(turn, problem)
+                return problem
+        while True:
+            problem = turn.step.saw(evidence_models(evidence) + turn.runner.used(turn.run))
+            if problem or turn.step.models or not finishing:
+                break
+            if time.time() >= until:
+                problem = f"{turn.runner.title} named no model, so the step's route cannot be confirmed"
+                break
+            time.sleep(0.2)
+        if problem:
+            self._end_step(turn, problem)
+        return problem
+
+    def _end_step(self, turn, problem):
+        if turn.step is not None:
+            turn.step.fail(problem)
+        turn.stop(problem)
 
     def _approve(self, turn, ask):
         """Ask Hermes about a harness's call, in the chat's own context (its approval prompt, its rules), while the
@@ -881,16 +1138,34 @@ class Engine:
         return None
 
     def _start(self, session_id, model, effort, messages, tools, info, key):
+        step = Step(self.home, info['step']) if isinstance(info.get('step'), dict) else None
+        asked = effort
         try:
-            row, effort = resolve(self.home, model, effort)
-        except ValueError as exc:
-            raise StartError(str(exc)) from None
-        runner = harness_runners.runner(row['harness'])
-        binary = self.binaries.get(row['harness']) or runner.locate()
-        if not binary:
-            raise StartError(f'{runner.title} (`{runner.binary}`) is not installed or not on PATH, so nothing ran.')
+            try:
+                row, effort = resolve(self.home, model, effort)
+            except ValueError as exc:
+                raise StartError(str(exc)) from None
+            runner = harness_runners.runner(row['harness'])
+            binary = self.binaries.get(row['harness']) or runner.locate()
+            if not binary:
+                raise StartError(f'{runner.title} (`{runner.binary}`) is not installed or not on PATH, so nothing ran.')
+            if step is not None:
+                step.model = row['model']
+                if step.problem:
+                    raise StartError(f'this step was stopped: {step.problem}')
+                refusal = runner.step_refusal()
+                if refusal:
+                    raise StartError(refusal)
+                if (asked or None) != step.effort or (row['efforts'] and step.effort not in row['efforts']):
+                    raise StartError(f"{row['label']} takes {', '.join(row['efforts']) or 'no effort'}, and the step "
+                                     f"asks for {step.effort or 'none'} (the call for {asked or 'none'}); an effort "
+                                     'is never changed for a routed step, so nothing ran.')
+        except StartError as exc:
+            if step is not None:
+                step.fail(str(exc))  # the first reason stays
+            raise
         label = row['label']
-        chat_folder = self._chat_folder(session_id, info.get('folder'))
+        chat_folder = step.folders[0] if step is not None else self._chat_folder(session_id, info.get('folder'))
         chat_home = self._chat_home(session_id, row['harness'])
         stored = self.store.get(session_id) or {}
         past = dict(stored.get('past') or {})
@@ -902,7 +1177,7 @@ class Engine:
         if stored.get('harness') and stored.get('harness') != row['harness']:
             past[stored['harness']] = {k: v for k, v in stored.items() if k not in ('past', 'harness')}
         adopted = None
-        if record is None:
+        if record is None and step is None:
             adopted = self._adopt(session_id, runner, chat_home)
             if adopted:
                 record = dict(adopted, harness=row['harness'],
@@ -915,7 +1190,7 @@ class Engine:
             folders = list(dict.fromkeys((record.get('folders') or [folder]) + [chat_folder]))
             harness_session = record['session']
         else:
-            folder, folders = chat_folder, [chat_folder]
+            folder, folders = chat_folder, list(step.folders) if step is not None else [chat_folder]
             harness_session = runner.new_session()
             record = adopted = None
         index = last_user(messages)
@@ -928,8 +1203,11 @@ class Engine:
             head = (f"Earlier in this chat, before you took it over (Hermes's record):\n\n{earlier}" if earlier
                     else f'Since your last reply the chat went on with another model:\n\n{since}')
             blocks = [{'type': 'text', 'text': head + "\n\nThe user's new message:\n\n"}] + blocks
-        modes = self.modes()
-        system = '\n\n'.join(p for p in (system_of(messages), hub_lines(runner, label, folder, folders, modes)) if p)
+        modes = self.modes() if step is None else {c: 'refuse' for c in guard_kit.CATEGORIES}
+        rules_of_step = None if step is None else guard_kit.step_rules(
+            step.tools, model=row['model'], effort=effort, shell_always=runner.shell_always)
+        system = '\n\n'.join(p for p in (system_of(messages), hub_lines(runner, label, folder, folders, modes,
+                                                                        rules_of_step, info.get('platform'))) if p)
         system_digest = digest(system)
         if not runner.system_each_turn and (not resume or (record or {}).get('system') != system_digest):
             intro = ("Hermes's instructions for this chat (its system prompt, with the hub's lines at the end). "
@@ -942,7 +1220,7 @@ class Engine:
         run_dir = self._run_dir(session_id)
         evidence = run_dir / 'evidence.jsonl'
         turn = Turn(session_id, key, label)
-        turn.run_dir, turn.runner = run_dir, runner
+        turn.run_dir, turn.runner, turn.step = run_dir, runner, step
         served = served_tools(tools, runner.native)
         bridge = kit.Bridge(f'hub-{session_id[-12:]}', [], run_dir, str(evidence), label='hermes', subject='chat',
                             scope='this Hermes chat', prefix='hk-m-', call_prefix='hub-model',
@@ -956,44 +1234,46 @@ class Engine:
                                 'to Hermes, which runs it with its own rules and shows it in the chat.')
         spec_path.write_text(json.dumps(spec))
         turn.bridge = bridge
-        approvals = Approvals(turn)
-        turn.approvals = approvals
-        rules = guard_kit.grant(folders, evidence, where='in this Hermes chat', modes=modes, approve=approvals.grant())
+        approvals = turn.approvals = Approvals(turn) if step is None else None  # a step has nobody to ask
+        rules = guard_kit.grant(folders, evidence, modes=modes, approve=approvals.grant() if approvals else None,
+                                step=rules_of_step)
         (run_dir / 'guard.json').write_text(json.dumps(rules))
         hook = [sys.executable, str(Path(guard_kit.__file__)), str(run_dir / 'guard.json')]
         run = Run(home=self.home, run_dir=run_dir, chat_home=chat_home, folder=folder, folders=folders,
                   model=row['model'], effort=effort, session=harness_session, resume=resume,
                   text=blocks_text(blocks), blocks=blocks, system=system, mcp=proxy, hook=hook,
                   hook_seconds=guard_kit.WAIT_SECONDS + 60, env={places.ROUTED_STEP_ENV: '1'}, binary=binary,
-                  modes=modes)
+                  modes=modes, step=rules_of_step)
         Path(folder).mkdir(parents=True, exist_ok=True)
         try:
             launch = runner.launch(run)
         except (OSError, ValueError) as exc:
-            bridge.stop()
-            approvals.stop()
-            raise StartError(f'{label} could not start: {exc}') from None
+            self._not_started(turn, exc)
         turn.run = run
         (run_dir / 'start.json').write_text(json.dumps({
             'session_id': session_id, 'route': f"{row['harness']}/{row['model']}", 'effort': effort,
             'harness_session': harness_session, 'resumed': resume, 'adopted': (adopted or {}).get('from'),
             'folder': folder, 'folders': folders, 'tools': sorted(served), 'system_chars': len(system),
-            'earlier_chars': len(earlier), 'meanwhile_chars': len(since), 'guard': modes}, indent=2))
+            'earlier_chars': len(earlier), 'meanwhile_chars': len(since), 'guard': modes, 'pid': os.getpid(),
+            'step': step.task if step is not None else None}, indent=2))
         try:
             process = subprocess.Popen(launch.argv, cwd=launch.cwd or folder, env=launch.env,
                                        stdin=subprocess.PIPE if launch.stdin is not None else subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=open(run_dir / 'stderr.log', 'ab'),
                                        start_new_session=True)
         except OSError as exc:
-            bridge.stop()
-            approvals.stop()
             runner.after(run)
-            raise StartError(f'{label} could not start: {exc}') from None
+            self._not_started(turn, exc)
         turn.process = process
+        turn.leash = Leash(process.pid, EXIT_GRACE_SECONDS)
+        if step is not None:
+            step.save(state='running', route=f"{row['harness']}/{row['model']}", id=row['id'], effort=effort,
+                      run=str(run_dir), session=harness_session)
         self.store.put(session_id, {
             'harness': row['harness'], 'session': harness_session, 'folder': folder, 'folders': folders,
             'model': row['model'], 'reply': (record or {}).get('reply') if resume else None, 'system': system_digest,
-            'from': (record or {}).get('from'), 'chat_home': str(chat_home), 'past': past})
+            'from': (record or {}).get('from'), 'chat_home': str(chat_home), 'past': past,
+            **({'step': step.task} if step is not None else {})})
         turn.on_done = self._done
         if launch.stdin is not None:
             try:
@@ -1005,6 +1285,15 @@ class Engine:
                 pass
         threading.Thread(target=self._read, args=(turn,), name='hermes-hub-model-run', daemon=True).start()
         return turn
+
+    def _not_started(self, turn, exc):
+        turn.bridge.stop()
+        if turn.approvals is not None:
+            turn.approvals.stop()
+        problem = f'{turn.label} could not start: {exc}'
+        if turn.step is not None:
+            turn.step.fail(problem)
+        raise StartError(problem) from None
 
     def side_job(self, *, model, messages, effort=None):
         """One of Hermes's side jobs, which Hermes sends to the chat's own model as for any model: a chat title,
@@ -1075,6 +1364,73 @@ class Engine:
             raise StartError(f"{row['label']} gave no answer.")
         return ''.join(text).strip(), usage
 
+    def check_model(self, *, model, effort=None):
+        """Routing asks before a model goes into its map: one small routed step in a folder of its own (write one
+        line to a file), held to a step's rules. {ok, models, problem, seconds, effort}; its session is removed."""
+        started, name = time.time(), f'check-{secrets.token_hex(6)}'
+        folder = self.home / DATA / 'side' / name
+        folder.mkdir(parents=True, exist_ok=True)
+        step = {'task': name, 'tools': ['read_file', 'write_file'], 'folders': [str(folder)], 'effort': effort}
+        said = []
+        try:
+            for kind, piece in self.turn(
+                    model=model, effort=effort, tools=[], info={'session_id': name, 'step': step},
+                    messages=[{'role': 'system', 'content': CHECK_SYSTEM}, {'role': 'user', 'content': CHECK_TASK}]):
+                if kind == 'text' and piece:
+                    said.append(piece)
+            record = {}
+            try:
+                record = json.loads((self.home / STEPS / f'{name}.json').read_text())
+            except (OSError, ValueError):
+                pass
+            problem = record.get('problem')
+            if not problem and not record.get('models'):
+                problem = ' '.join(''.join(said).split())[:400] or 'no model answered'
+            if not problem and not (folder / CHECK_FILE).is_file():
+                problem = f"it did not write {CHECK_FILE}: {' '.join(''.join(said).split())[:300]}"
+            return {'ok': not problem, 'models': record.get('models') or [], 'problem': problem or None,
+                    'effort': effort, 'seconds': round(time.time() - started, 1)}
+        finally:
+            self.forget([name])
+            for suffix in ('.json', '.jsonl'):
+                (self.home / STEPS / f'{name}{suffix}').unlink(missing_ok=True)
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def stop_step(self, session_id, reason):
+        """Routing ends a step's harness while Hermes waits for its model call: the user stopped or paused the step,
+        or its time is up. Returns whether one was running."""
+        with self.lock:
+            turn = self.turns.get(str(session_id or ''))
+        if turn is None or turn.step is None or not turn.live():
+            return False
+        self._end_step(turn, reason)
+        return True
+
+    def note_step(self, session_id, text=None, *, withdraw=False):
+        """A message for a running step's agent (routing: the user's or the master's note). The guard gives it with the
+        agent's next tool call of its own, held back once for that. ``text``: put it there (over one still waiting);
+        returns whether a run is there to take it. Without: whether the last one was taken; ``withdraw`` removes one
+        that was not."""
+        with self.lock:
+            turn = self.turns.get(str(session_id or ''))
+        if turn is None or turn.step is None or turn.run_dir is None:
+            return False
+        path = turn.run_dir / guard_kit.NOTE
+        if text is None:
+            waiting = path.exists()
+            if waiting and withdraw:
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    return True  # taken just now
+            return not waiting
+        if not turn.live():
+            return False
+        tmp = path.with_suffix('.tmp')
+        tmp.write_text(str(text))
+        os.replace(tmp, path)
+        return True
+
     def _done(self, turn, info):
         self.store.update(turn.session_id, reply=digest(''.join(turn.segment)), at=round(time.time(), 3))
 
@@ -1089,17 +1445,28 @@ class Engine:
                     for event in parser.feed(line.decode('utf-8', 'replace')):
                         if event[0] == 'session':
                             self._session_seen(turn, event[1])
+                        elif event[0] == 'model':
+                            if turn.step is not None:
+                                problem = turn.step.saw([(event[1], None)])
+                                if problem:
+                                    self._end_step(turn, problem)
                         else:
+                            if turn.step is not None and event[0] in ('thinking', 'text'):
+                                turn.step.heard(*event)
                             result = result or event[0] == 'result'
                             turn.events.put(event)
         except (OSError, ValueError):
             pass
         code = process.wait()
+        if turn.leash is not None:
+            turn.leash.exited()
         if not result and turn.runner.result_on_exit and turn.live():
             end = getattr(parser, 'end', None)
             info = end(code) if callable(end) else None
             if info is not None:
                 turn.events.put(('result', info))
+        if turn.step is not None:
+            turn.step.flush()
         turn.events.put(('exit', code))
         if turn.bridge is not None:
             turn.bridge.stop()
@@ -1109,6 +1476,10 @@ class Engine:
             turn.runner.after(turn.run)
         except Exception:
             log.debug('hermes-hub: clean-up after %s failed', turn.label, exc_info=True)
+        try:
+            (turn.run_dir / ENDED).touch()
+        except OSError:
+            pass
 
     def _session_seen(self, turn, session):
         if not harness_runners.sane(session):
@@ -1132,7 +1503,8 @@ class Engine:
         root.mkdir(parents=True, exist_ok=True)
         runs = sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
         for old in runs[:-KEEP_RUNS]:
-            shutil.rmtree(old, ignore_errors=True)
+            if not run_is_live(old):  # another process's run still needs its guard and its tools' socket
+                shutil.rmtree(old, ignore_errors=True)
         path = root / f"{time.strftime('%Y%m%dT%H%M%S')}-{session_id[-8:]}-{secrets.token_hex(2)}"
         path.mkdir(parents=True)
         return path
@@ -1174,6 +1546,21 @@ class Engine:
             if record:
                 self._remove(session_id, record)
             self._drop_runs(session_id)
+        self._forget_routing(routing_sessions(self.home, chats=set(session_ids)))
+
+    def _forget_routing(self, found):
+        """Sessions routing's orchestrators left leave the harnesses' stores, unless a chat here took one over."""
+        taken = {each.get('session') for record in self.store.all().values() if isinstance(record, dict)
+                 for each in records_of(record)}
+        for _, provider, record in found:
+            runner = harness_runners.runner(provider)
+            if runner is None or record['session'] in taken:
+                continue
+            try:
+                if runner.has_session(record):
+                    runner.forget(record)
+            except Exception:
+                log.debug('hermes-hub: routing session not removed', exc_info=True)
 
     def _drop_runs(self, session_id):
         """The hub's logs of the chat's turns (its stream, Hermes's prompt) go with it."""
@@ -1189,15 +1576,75 @@ class Engine:
     def sweep(self, days=KEEP_DAYS):
         """Chats without a turn for ``days`` lose their harness sessions (as when they are deleted)."""
         limit = time.time() - days * 86400
-        old = [sid for sid, record in self.store.all().items()
-               if isinstance(record, dict) and float(record.get('at') or 0) < limit]
+        step_limit = time.time() - min(days, STEP_DAYS) * 86400
+        old = [sid for sid, record in self.store.all().items() if isinstance(record, dict)
+               and float(record.get('at') or 0) < (step_limit if record.get('step') else limit)]
         with self.lock:
             old = [sid for sid in old if not (self.turns.get(sid) and self.turns[sid].live())]
         self.forget(old)
+        self._forget_routing(routing_sessions(self.home, before=limit))
+        for path in (self.home / STEPS).glob('*.json*') if (self.home / STEPS).is_dir() else []:
+            try:
+                if path.stat().st_mtime < limit:
+                    path.unlink()
+            except OSError:
+                pass
         return old
 
 
-def hub_lines(runner, label, folder, folders, modes=None):
+def run_is_live(run_dir):
+    """Whether a run still goes on in a live process (a routed step can take hours, many runs beside it)."""
+    if (Path(run_dir) / ENDED).exists():
+        return False
+    try:
+        os.kill(int(json.loads((Path(run_dir) / 'start.json').read_text())['pid']), 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return True
+
+
+# Hermes's own apps: they show Markdown. A chat started with `hermes` in a terminal keeps Hermes's terminal instructions
+# ("Markdown does NOT render", write plain text) for good, also once it is read in the desktop app (seen Dec 11: commands
+# sent as bare text, where $HOME … $HOME then showed as a formula). The terminal strips Markdown itself.
+OWN_APPS = ('cli', 'tui', 'desktop', 'local')
+
+
+def format_lines(runner, platform=None):
+    """How a reply is laid out. Each harness is a terminal program, and its reply is read in Hermes."""
+    where = f"You run in {runner.title}, but nobody reads your reply there: Hermes shows it in the user's chat."
+    if platform and str(platform).lower() not in OWN_APPS:
+        return f'{where} Lay it out as the instructions above say for this chat, not as for a terminal.'
+    return (f'{where} Write it in Markdown, also when the instructions above call this chat a plain terminal where '
+            'Markdown does not render: the same chat is read in the Hermes desktop app. Put every command, script, '
+            'piece of code, config or log in a fenced code block that names its language (```bash), one block for '
+            'each thing to copy and nothing else inside it. Put commands, paths, file names and identifiers within a '
+            'sentence in `backticks`. Text between two $ signs outside code is drawn as a formula, so $HOME and the '
+            'like belong in code.')
+
+
+def step_lines(runner, label, folder, folders, step):
+    """What a routed step's harness is told beside Hermes's own instructions for the card."""
+    lacks = [name for power, name in (('subagents', 'starting subagents'), ('shell', 'running commands'),
+                                      ('web_search', 'searching the web'), ('web_read', 'reading web pages'))
+             if not step[power]]
+    return '\n'.join([
+        f'You are the model of one step of a workflow, running in {runner.title}. The instructions above are '
+        "Hermes's own for this card: follow them as its model would.",
+        f"{runner.tool_hint} Where those instructions name a Hermes tool (kanban_show, kanban_complete, memory…), call "
+        'that one; Hermes runs it with its own rules. Use your own tools for files, the shell and the web. The card '
+        'is done only when you call kanban_complete.',
+        f"Work in {folder}; you may write only in {', '.join(folders)}.",
+        'Nobody is here to approve anything. These are refused: '
+        + '; '.join(list(guard_kit.CATEGORIES.values()) + lacks).replace("the chat's folders", 'these folders')
+        + '. When one is refused, do not try it another way: say in your summary what is left.',
+        'What you leave running in the background is stopped when you finish.',
+        'Your summary and reports are read in Hermes as Markdown, not in a terminal: put commands, code and logs in '
+        'fenced code blocks that name their language, and paths and identifiers in `backticks`.'])
+
+
+def hub_lines(runner, label, folder, folders, modes=None, step=None, platform=None):
+    if step:
+        return step_lines(runner, label, folder, folders, step)
     modes = modes or guard_kit.modes_of(None)
     names = guard_kit.CATEGORIES
     refused = [names[c] for c, m in modes.items() if m == 'refuse']
@@ -1219,6 +1666,7 @@ def hub_lines(runner, label, folder, folders, modes=None):
     lines.append('Your final message is your reply in the chat. Anything you leave running in the background is '
                  'stopped when you finish and will not wake you; to wait for something, say what you are waiting '
                  'for and finish.')
+    lines.append(format_lines(runner, platform))
     return '\n'.join(lines)
 
 
@@ -1232,6 +1680,7 @@ def _tail(run_dir, lines=4):
 
 # --- wiring: one engine per process, Hermes's request middleware ------------------------------------------------
 
+RUNNING = '_hermes_hub_running'  # in sys.modules: each Hermes home's engine, for the next load of this plugin
 _ENGINE = None
 _ENGINE_LOCK = threading.Lock()
 CTX = None
@@ -1249,8 +1698,21 @@ def engine():
     global _ENGINE
     with _ENGINE_LOCK:
         if _ENGINE is None:
-            _ENGINE = Engine(hermes_home())
+            _ENGINE = _take_over(Engine(hermes_home()))
         return _ENGINE
+
+
+def _take_over(new):
+    """Hermes loads its plugins again in a running gateway (a plugin added, switched or updated, and once after it
+    starts), each time as new modules. The turns under way go to the new engine: without them the next model call of a
+    chat would start its harness a second time, with the first left waiting for an answer that never comes."""
+    kept = sys.modules.setdefault(RUNNING, types.ModuleType(RUNNING))  # outlives the plugin's own modules
+    engines = kept.__dict__.setdefault('engines', {})
+    old = engines.get(str(new.home))
+    if old is not None:
+        new.turns, new.lock, old.replaced = old.turns, old.lock, True
+    engines[str(new.home)] = new
+    return new
 
 
 def attach():
@@ -1266,6 +1728,9 @@ def attach():
     try:
         profile.turn_handler = engine().turn
         profile.side_handler = engine().side_job
+        profile.check_handler = engine().check_model  # agent-routing: its map's checks, and ending a step's harness
+        profile.stop_handler = engine().stop_step
+        profile.note_handler = engine().note_step
         profile.routes_source = lambda: routes(home)
     except Exception:
         return False
@@ -1315,7 +1780,8 @@ def register(ctx):
         ctx.register_hook('on_session_delete', on_session_delete)
     except Exception:
         log.debug('hermes-hub: no on_session_delete hook in this Hermes', exc_info=True)
-    _list_in_background(hermes_home())
+    if not in_kanban():
+        _list_in_background(hermes_home())
     attach()
 
 

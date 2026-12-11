@@ -1,9 +1,61 @@
 # Changelog
 
-Installed in the author's Hermes: **0.13.1** (Dec 9, on Hermes v1.0.0, with agent-routing 1.38.1). Claude Code, Codex CLI, Antigravity,
+Installed in the author's Hermes: **0.14.1** (Dec 11, on Hermes v1.0.0, with agent-routing 1.40.1). Claude Code, Codex CLI, Antigravity,
 DeepSeek Harness and OpenCode are under "Hermes hub" in the model menu; every guard category is on `ask`. Codex CLI,
 Claude Code, Antigravity and OpenCode are set up for their own sessions, each on When I ask (OpenCode's plugin
 rewritten Dec 8). No Hermes tools are switched on for those sessions.
+
+## 0.14.1 (2026-12-11): replies are laid out for Hermes, not for a terminal
+
+You reported (Dec 11) that commands came without code blocks, so that `$HOME … $HOME` was drawn as a formula.
+
+- **Why:** Hermes tells the model which app the chat is in when the chat starts, and keeps that. A chat started with
+  `hermes` in a terminal is told "Markdown does NOT render, write plain text" for good, also when you read it in the
+  desktop app; 21 of your last 37 chats were started so. The model did as it was told.
+- **Now** every hub chat is told, as the last word, that its reply is read in Hermes and not in the harness's terminal:
+  Markdown, each command, script or log in its own fenced block with its language, paths and identifiers in backticks.
+  WhatsApp, Telegram and other messaging chats keep the rules Hermes gives them. Routed steps get a short form for their
+  summaries and reports. Checked with Gemini in Antigravity (before and after), Claude Code, Codex CLI and DeepSeek
+  Harness. A chat under way gets it with its next message.
+- Models that do not run in a harness read only Hermes's own line. Hermes's setting `platform_hints.cli` changes it
+  (README, "Code blocks").
+- **An old terminal chat no longer breaks routed steps.** A `hermes` left open over an update kept rewriting the hub's
+  model list as its old version knew it, every hour, so routing read "this Hermes hub cannot run routed steps yet". From
+  this version on, a process older than the installed hub leaves the list alone.
+
+## 0.14.0 (2026-12-10): long chats are no longer "too long"; routed steps run here
+
+**Long chats.** You reported (Dec 10) that a longer chat on a hub model ends with Hermes saying the conversation is too
+long. The sizes Hermes was told were wrong: 1.4 million tokens for one chat and 2.2 million for another, whose text was
+about 53,000. It tried to compress them, saw no change, and started a new chat in their place. The first (Dec 9, Claude Code)
+was the fault 0.13.1 fixed. The second (Dec 10, Antigravity) was another:
+
+- **Antigravity reports a running total** for its whole session, which the hub took for one turn. It now takes the
+  difference since the last turn.
+- **Hermes now gets the chat's own size** for every harness, beside the token totals: what Hermes itself holds and sends,
+  its instructions and tools included. A harness keeps its own context and compacts it itself, so its figures say
+  nothing about the chat. No harness's count can end a chat this way any more. Hermes's context meter shows the same.
+
+**Routed steps** (with agent-routing 1.40.0). Routing has no harness code of its own any more: a step on a hub model runs
+its harness here, held to what routing granted.
+
+- The step's tools decide the harness's own (shell, web, subagents). Writing outside the step's folders, pushing,
+  publishing, `sudo`, system-wide installs and account changes are refused whatever your guard settings say, since nobody
+  is there to ask.
+- The hub records which model answered, and ends a run that leaves the step's model or effort, or whose guard is not
+  running. Routing reads that record before a step counts.
+- Claude Code, Codex CLI and Antigravity can run steps. DeepSeek Harness can once its hook bridge matches its version (it
+  loads only its own, so a bridge from before an update is silently off, in your chats too; `hermes routing doctor`
+  names the command). OpenCode cannot: it does not say which model answered.
+- Notes reach a running step with its next tool call; a stop ends it. A step's harness session is kept for three days.
+
+**Also**
+
+- **A harness never outlives its Hermes process.** A small process beside each run ends it when Hermes is killed or
+  restarted in the middle.
+- **A plugin reload no longer splits a turn.** When Hermes loaded its plugins again during a turn (a plugin switched or
+  updated, or just after a start), the next tool result started the harness a second time and left the first one waiting
+  for up to half an hour. The turn now goes on.
 
 ## 0.13.1 (2026-12-09): no more "no reply came back", and no compaction on every turn
 

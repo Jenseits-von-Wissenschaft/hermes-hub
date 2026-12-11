@@ -215,6 +215,10 @@ class OpenCode(Runner):
                     'never go through OpenRouter; no Alibaba Coding Plan), so the hub does not run it there.')
         return None
 
+    def step_refusal(self):
+        return ('OpenCode does not tell the hub which model answered, so a routed step on it cannot be checked; '
+                'it stays a model for your chats')
+
     def new_session(self):
         return 'ses_hub' + secrets.token_hex(10)
 

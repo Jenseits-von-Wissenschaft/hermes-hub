@@ -530,6 +530,49 @@ resume Codex repeats only its own skills note). Every chat got a title from the 
   DeepSeek Harness's cache entry, the Codex and DeepSeek homes and OpenCode's session; the hub's run logs of a
   deleted chat now go too. Hindsight kept nothing from the checks.
 
+## HB9: routed steps in the hub, and the chat's own size (0.14.0 with agent-routing 1.40.0, 2026-12-10)
+
+The user: "I think we can have the harnesses in Hub only -- and the Hub models will be providing access to harness model
+for routing." And: "when I use a hub model as the master model or going through a conversation with a Hub model for an
+extended conversation, Hermes reports back that the conversation is too long."
+
+**The contract with routing**, both ways, so neither plugin imports the other:
+
+| What | Written by | Holds |
+| --- | --- | --- |
+| `models.json` `steps` | the hub | per harness: true, or why it cannot run steps |
+| `metadata['routed_step']` on a worker's model call | routing | the card, its tools, its folders (its own first), its effort |
+| `models/steps/<card>.json`, `.jsonl` | the hub | the models that answered, the problem that ended a run, the latest tool; the replies |
+| `stop_handler`, `note_handler`, `check_handler` on the provider profile | the hub | end a step's harness, give it a note, try a model for the map |
+
+**Evidence of the model**, per harness: Claude Code's assistant events (each with the model that answered), the model and
+effort Codex and Antigravity give the guard's hook, DeepSeek Harness's log of its calls. OpenCode names none, so it runs
+no steps.
+
+**The chat's size.** Hermes 1.0 reads `usage.initial_prompt_tokens` as the chat's context and keeps `prompt_tokens` for
+totals (`agent/turn_usage.py`). The hub estimates it from what Hermes sends (characters over four, tools included), never
+above what the harness reports.
+
+**Reloads.** Hermes loads plugins again in a running gateway as new modules. The engine is therefore kept outside them
+(`sys.modules['_hermes_hub_running']`), and a new one takes over the turns of the one before.
+
+**Checked live** (a throwaway Hermes home, the user's real harness sign-ins): a Claude Code model as routing's master;
+steps in Claude Code, Codex CLI and Antigravity with a write outside refused, notes to a running step, a stop, a restart
+with a note. DeepSeek Harness was refused as it should be while its hook bridge (0.2.1-rc.2) did not load in 0.2.2-rc.5.
+The user updated the bridge the same day; run through the hub's engine under a step's rules, its guard then blocked a
+write outside the folder and a `git push`, and the record named the model.
+**Not checked:** DeepSeek Harness on a real routing card since that update; a step of more than a few minutes; a chat long enough for
+Hermes to compress it for real.
+
+**0.14.1 (Dec 11), layout and old processes.** The user: "let the agents know that codeblocks, commands, etc. should be
+written in the quoted commands/codeblocks". The cause was Hermes's `PLATFORM_HINTS['cli']`: a local chat keeps the app it
+was started in (`SessionPolicy.platform`), so one started with `hermes` is told "Markdown does NOT render" in the desktop
+too. `format_lines` puts the layout last in the hub's lines, by the `platform` Hermes names in the `llm_request`
+middleware; messaging chats keep their own rules. Compared on the hint's exact text: Gemini in Antigravity wrote bare
+commands before and fenced ones after; Claude Code, Codex CLI and DeepSeek Harness fenced theirs. And `write_catalog`
+leaves `models.json` alone in a process whose `VERSION` is not the installed one: five terminal chats opened on 0.13.1 had
+rewritten it without `steps` every hour.
+
 ## Steering from sessions (0.9.0 with routing 1.27.0, 2026-12-05)
 
 ### The choice

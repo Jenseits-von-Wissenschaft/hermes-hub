@@ -10,7 +10,11 @@
   ``hermes-hub``: that is the user's own (``hermes hub setup antigravity``), whose server would take the name.
 - Nobody can answer Antigravity's own review prompts, so ``--dangerously-skip-permissions`` turns them off; the hook
   still decides every call.
-- Models: ``agy models`` (listing only), its slugs carrying the effort (``gemini-4-neon-high``).
+- Models: ``agy models`` (listing only), its slugs carrying the effort (``gemini-4-neon-high``). The PreInvocation hook
+  names the model of every request, for the run's evidence.
+- Usage: a result counts the whole conversation so far, not this turn (Dec 10: cache reads 956,061, 1,219,856,
+  1,763,867, 1,914,859 over four turns of one chat), so the totals of the turn before are kept in the chat's folder
+  and taken off.
 """
 import json
 import re
@@ -27,6 +31,7 @@ PLUGIN = 'hermes-hub-chat'  # not 'hermes-hub': the user's own plugin of that na
 PLUGIN_DIR = Path('.agents') / 'plugins' / PLUGIN
 SERVER = f'{PLUGIN}_hermes'
 EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+USAGE = 'antigravity-usage.json'  # each conversation's totals after its last turn
 QUIET = ('update_steps',)
 DETAIL_KEYS = {'CommandLine': 'command', 'Path': 'path', 'TargetFile': 'path', 'AbsolutePath': 'path',
                'DirectoryPath': 'path', 'Query': 'query', 'Url': 'url', 'Pattern': 'pattern'}
@@ -50,9 +55,39 @@ class Stream:
     """Events from ``agy -p --output-format stream-json``: the main conversation's words stream; a subagent's are
     thinking, as are the tools Antigravity runs itself."""
 
-    def __init__(self):
+    def __init__(self, run=None):
+        self.run = run
         self.roots, self.tools, self.subs = set(), set(), {}
         self.step, self.shown = None, False
+
+    def _turn_usage(self, total):
+        """This turn's share of the conversation's running totals. A continued conversation whose totals were never
+        kept (a chat from before hermes-hub 0.14) reports nothing this once: Hermes then goes by its own estimate,
+        where the running total had it compress, and even reset, a chat that was not long."""
+        run = self.run
+        conversation = next(iter(self.roots), None) or (run.session if run is not None else None)
+        if run is None or run.side or not run.chat_home or not conversation:
+            return total
+        path = Path(run.chat_home) / USAGE
+        try:
+            kept = json.loads(path.read_text())
+            kept = kept if isinstance(kept, dict) else {}
+        except (OSError, ValueError):
+            kept = {}
+        before = kept.get(conversation)
+        kept[conversation] = total
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(kept))
+        except OSError:
+            pass
+        if not run.resume:
+            return total
+        if not isinstance(before, dict):
+            return dict.fromkeys(total, 0)
+        # Below the total before, it counts from somewhere new (another Antigravity version): taken as it is.
+        fresh = any(total[k] < int(before.get(k) or 0) for k in total)
+        return total if fresh else {k: total[k] - int(before.get(k) or 0) for k in total}
 
     def feed(self, line):
         try:
@@ -70,13 +105,16 @@ class Stream:
             usage = result.get('usage') if isinstance(result.get('usage'), dict) else {}
             ok = result.get('status') == 'SUCCESS'
             calls = 1 + sum(1 for conversation, _ in self.tools if not self.roots or conversation in self.roots)
-            # Its usage counts every model call of the turn, and Hermes reads the prompt size as the chat's: the
-            # average call's input stands in for the last call's (never more than it; the stream has no per call).
+            # This turn's input counts every model call of it, and Hermes reads the prompt size as the chat's: the
+            # average call's stands in for the last call's (never more than it; the stream has no per call).
+            turn = self._turn_usage({'input': int(usage.get('input_tokens') or 0),
+                                     'cached': int(usage.get('cache_read_tokens') or 0),
+                                     'output': int(usage.get('output_tokens') or 0)
+                                     + int(usage.get('thinking_tokens') or 0)})
             return [('result', {'ok': ok, 'text': str(result.get('response') if ok else (
                 result.get('error') or result.get('response') or result.get('status')) or ''), 'usage': {
-                'input_tokens': int(usage.get('input_tokens') or 0) // calls,
-                'cache_read_input_tokens': int(usage.get('cache_read_tokens') or 0) // calls,
-                'output_tokens': int(usage.get('output_tokens') or 0) + int(usage.get('thinking_tokens') or 0)}})]
+                'input_tokens': turn['input'] // calls, 'cache_read_input_tokens': turn['cached'] // calls,
+                'output_tokens': turn['output']}})]
         step = event.get('step_update') if kind == 'step_update' else None
         if not isinstance(step, dict):
             return []
@@ -156,7 +194,7 @@ class Antigravity(Runner):
         return None
 
     def parser(self, run=None):
-        return Stream()
+        return Stream(run)
 
     def has_session(self, record):
         return conversation_exists(record.get('session'))
@@ -171,8 +209,10 @@ class Antigravity(Runner):
         command = ' '.join(shlex.quote(str(part)) for part in run.hook)
         files = {'plugin.json': json.dumps({'name': PLUGIN, 'version': '1.0.0',
                                             'description': "hermes-hub: this Hermes chat's guard and tools"}),
-                 'hooks.json': json.dumps({PLUGIN: {'PreToolUse': [{'matcher': '*', 'hooks': [
-                     {'command': command, 'timeout': int(run.hook_seconds)}]}]}}, indent=2),
+                 'hooks.json': json.dumps({PLUGIN: {
+                     'PreToolUse': [{'matcher': '*', 'hooks': [{'command': command,
+                                                                'timeout': int(run.hook_seconds)}]}],
+                     'PreInvocation': [{'command': command, 'timeout': 30}]}}, indent=2),
                  '.gitignore': '*\n'}
         if run.mcp:
             from ..harness_kit import places

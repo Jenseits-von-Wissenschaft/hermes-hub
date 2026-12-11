@@ -136,6 +136,7 @@ class Codex(Runner):
     harness, title, binary = 'codex-cli', 'Codex CLI', 'codex'
     system_each_turn = True
     images = True
+    shell_always = True
     tool_hint = "Hermes's tools are on your MCP server `hermes`."
 
     def models(self):
@@ -209,7 +210,9 @@ class Codex(Runner):
         flags += ['--dangerously-bypass-hook-trust', '-c',
                   f"hooks.PreToolUse=[{{matcher={toml('*')}, hooks=[{{type={toml('command')}, "
                   f"command={toml(command)}, timeout={int(run.hook_seconds)}}}]}}]",
-                  '-c', 'agents.enabled=true', '-c', f'model_auto_compact_token_limit={COMPACT_WINDOW}']
+                  '-c', f"agents.enabled={toml(not run.step or run.step['subagents'])}", '-c', f'model_auto_compact_token_limit={COMPACT_WINDOW}']
+        if run.step and run.step['subagents']:
+            flags += ['-c', f'agents.default_subagent_model={toml(run.model)}']
         if run.modes.get('outside') == 'refuse':
             flags += ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true',
                       '-c', f'sandbox_workspace_write.writable_roots={toml(list(run.folders))}']

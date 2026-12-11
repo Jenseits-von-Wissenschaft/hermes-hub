@@ -27,6 +27,7 @@ from providers.base import ProviderProfile
 NAME = 'hermes-hub'
 CATALOG = Path('plugin-data') / 'hermes-hub' / 'models.json'
 CONTEXT_WINDOW = 1_000_000  # the harness keeps and summarises its own history; Hermes need not compress the chat
+IMAGE_TOKENS = 1500  # what one picture is counted as in a chat's size
 NOT_LOADED = ('Hermes hub: the hermes-hub plugin is not loaded in this Hermes, so nothing ran. Check `hermes hub`, or '
               'pick another model in the menu.')
 DEFAULTS = [{'id': 'Opus-5.5-in-Claude-Code', 'label': 'Opus 5.5 in Claude Code'},
@@ -41,13 +42,38 @@ def _home():
         return Path(os.environ.get('HERMES_HOME') or Path.home() / '.hermes')
 
 
-def _usage(raw=None):
+def _size(messages, tools=None):
+    """About how many tokens the chat is as Hermes holds it: what Hermes would send to any other model."""
+    chars = len(json.dumps(tools, default=str)) if tools else 0
+    for message in messages or []:
+        if not isinstance(message, dict):
+            continue
+        content = message.get('content')
+        if isinstance(content, str):
+            chars += len(content)
+        for part in content if isinstance(content, (list, tuple)) else []:
+            text = part.get('text') if isinstance(part, dict) else None
+            chars += len(text) if isinstance(text, str) else IMAGE_TOKENS * 4
+        if message.get('tool_calls'):
+            chars += len(json.dumps(message['tool_calls'], default=str))
+    return max(1, chars // 4)
+
+
+def _usage(raw=None, size=None):
+    """A reply's tokens, and beside them (``initial_prompt_tokens``, Hermes's field for it) how full the chat is.
+    Hermes compresses a chat by that figure, and starts a new one when compressing does not help. A harness works in
+    a context of its own, with files and commands Hermes never sees, and shortens it by itself, so its figure would
+    make Hermes cut a chat that is short (Dec 9 and Dec 10: 1.4 and 2.2 million tokens read for 42 messages)."""
     raw = raw if isinstance(raw, dict) else {}
     cached = int(raw.get('cache_read_input_tokens') or 0)
     prompt = int(raw.get('input_tokens') or 0) + int(raw.get('cache_creation_input_tokens') or 0) + cached
     completion = int(raw.get('output_tokens') or 0)
-    return SimpleNamespace(prompt_tokens=prompt, completion_tokens=completion, total_tokens=prompt + completion,
-                           prompt_tokens_details=SimpleNamespace(cached_tokens=cached))
+    usage = SimpleNamespace(prompt_tokens=prompt, completion_tokens=completion, total_tokens=prompt + completion,
+                            prompt_tokens_details=SimpleNamespace(cached_tokens=cached))
+    if size:
+        usage.initial_prompt_tokens = min(prompt, size) if prompt else size
+        usage.initial_cached_tokens = min(cached, usage.initial_prompt_tokens)
+    return usage
 
 
 def _chunk(model, *, text=None, thinking=None, tool_calls=None, finish=None):
@@ -66,8 +92,8 @@ def _call_deltas(calls):
 class Stream:
     """One model call as stream chunks. Hermes closes it when the user stops the turn: the harness stops then."""
 
-    def __init__(self, model, pieces):
-        self.model, self.pieces, self.closed = model, pieces, False
+    def __init__(self, model, pieces, size=None):
+        self.model, self.pieces, self.size, self.closed = model, pieces, size, False
 
     def close(self):
         if self.closed:
@@ -110,10 +136,10 @@ class Stream:
         if not said:
             yield _chunk(self.model, text='Hermes hub: no reply came back.')
         yield _chunk(self.model, finish=finish)
-        yield SimpleNamespace(choices=[], model=self.model, usage=_usage(usage))
+        yield SimpleNamespace(choices=[], model=self.model, usage=_usage(usage, self.size))
 
 
-def _completion(model, pieces):
+def _completion(model, pieces, size=None):
     """A non-streaming call: the reply, the harness's own work as reasoning, and any Hermes tool calls."""
     thinking, text, calls, usage = [], [], [], None
     try:
@@ -138,7 +164,7 @@ def _completion(model, pieces):
                               reasoning_details=None)
     return SimpleNamespace(choices=[SimpleNamespace(index=0, message=message,
                                                     finish_reason='tool_calls' if tool_calls else 'stop')],
-                           usage=_usage(usage), model=model)
+                           usage=_usage(usage, size), model=model)
 
 
 class Client:
@@ -170,12 +196,15 @@ class Client:
             pieces = iter([('text', text), ('usage', usage), ('stop', None)])
             return Stream(model, pieces) if stream else _completion(model, pieces)
         handler = getattr(profile, 'turn_handler', None)
+        if isinstance(metadata.get('routed_step'), dict):  # agent-routing's grant for this step (hub/models.py: Step)
+            info = dict(info, step=metadata['routed_step'])
         if callable(handler):
             pieces = handler(model=model, messages=list(messages or []), tools=list(tools or []),
                              effort=reasoning_effort, info=info)
         else:
             pieces = iter([('text', NOT_LOADED), ('stop', None)])
-        return Stream(model, pieces) if stream else _completion(model, pieces)
+        size = _size(messages, tools)
+        return Stream(model, pieces, size) if stream else _completion(model, pieces, size)
 
 
 class Capabilities(dict):
@@ -188,6 +217,9 @@ class Capabilities(dict):
 class HubProfile(ProviderProfile):
     turn_handler = None  # hermes-hub sets it (hub/models.py: attach)
     side_handler = None  # and this: Hermes's side jobs on the chat's model
+    check_handler = None  # and these, which agent-routing calls: checking a model for its map,
+    stop_handler = None  # ending the harness of a step the user stopped,
+    note_handler = None  # and a message for a step's agent while it works
     routes_source = None  # and this: the menu, from hermes-hub in this process
 
     def _routes(self):

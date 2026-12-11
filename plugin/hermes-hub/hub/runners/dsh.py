@@ -16,10 +16,11 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 from pathlib import Path
 
-from . import Launch, Runner, detail, harness_env, which
-from ..harness_kit import places
+from . import Launch, Runner, cached, detail, harness_env, read_json, which
+from ..harness_kit import guard, places
 
 APP_BINARY = Path('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh')
 INNER_PROVIDER = 'deepseek-official'
@@ -37,14 +38,54 @@ def hooks_installed():
     return all((modules / name / 'package.json').exists() for name in HOOK_PACKAGES)
 
 
+def _version(package):
+    data = read_json(dsh_home() / 'profiles' / 'headless' / 'node_modules' / '@deepseek-ai' / package / 'package.json')
+    return str((data or {}).get('version') or '') or None
+
+
+def own_version(binary):
+    """DeepSeek Harness's own version, from its command line."""
+    def compute():
+        try:
+            text = subprocess.run([binary, '--version'], capture_output=True, text=True, timeout=30,
+                                  env=harness_env()).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        found = re.search(r'\d+\.\d+\.\d+[0-9A-Za-z.-]*', text)
+        return found.group(0) if found else None
+    return cached(f'dsh-version:{binary}', 3600, compute)
+
+
+def bridge_problem(binary):
+    """Why the guard cannot run in DeepSeek Harness, or None. It loads a bridge only of its own exact version, and
+    starts without one that does not match (Dec 10: 0.2.1-rc.2 under 0.2.2-rc.5, so no call was checked)."""
+    have, own = _version(HOOK_PACKAGES[0]) if hooks_installed() else None, own_version(binary) if binary else None
+    if have and (own is None or have == own):
+        return None
+    at = f'@{own}' if own else ''
+    return ((f'its Claude Code hook bridge is {have} and DeepSeek Harness {own}, which loads only its own version'
+             if have else 'its Claude Code hook bridge is not installed')
+            + f'. Add it with: {shlex.quote(str(binary or "dsh"))} plugin --profile headless add @deepseek-ai/dsh-hooks-claude-code{at} '
+              f'@deepseek-ai/dsh-hook-protocol{at}')
+
+
 def session_dir(root, session):
     if not re.fullmatch(r'session-[0-9A-Za-z-]{1,64}', str(session or '')) or not Path(root).is_dir():
         return None
     return next((p for p in Path(root).rglob(str(session)) if p.is_dir() or p.is_file()), None)
 
 
+# Its tools by what a routed step's grant gives (guard.step_rules): those it was not given are not mounted.
+STEP_ROWS = {'shell': ('tool-bash',), 'web_search': ('tool-web',), 'web_read': ('tool-web',),
+             'subagents': ('tool-subagent', 'tool-subagent-fork', 'tool-workflow')}
+
+
 class Stream:
-    def __init__(self):
+    """``step``: a routed step's rules. The hook bridge fails open, so a call the guard refuses is looked for among
+    the calls that ran: one that did ends the step (``violation``)."""
+
+    def __init__(self, step=None):
+        self.step, self.refusing = step, {}
         self.shown, self.usage = False, {'input_tokens': 0, 'cache_read_input_tokens': 0,
                                          'cache_creation_input_tokens': 0, 'output_tokens': 0}
         self.failed = None
@@ -65,8 +106,18 @@ class Stream:
             piece = ('\n\n' if self.shown else '') + str(event['text'])
             self.shown = True
             return [('text', piece)]
+        if kind == 'tool_result' and self.step:
+            reason = self.refusing.pop(event.get('callId'), None)
+            return [('violation', reason)] if reason and event.get('status') != 'error' else []
         if kind == 'tool_call':
             tool = str(event.get('tool') or '')
+            if self.step:
+                args = event.get('input') if isinstance(event.get('input'), dict) else {}
+                reason = guard.step_problem(self.step, tool)
+                hits = [] if reason else guard.command_hits({}, str(args.get('command') or '')) \
+                    if tool in guard.SHELLS else []
+                if reason or hits:
+                    self.refusing[event.get('callId')] = reason or f'{hits[0][1]} is refused in a routed step'
             if 'hermes' in tool:
                 return []  # a Hermes tool: it shows as this model's tool call
             args = event.get('input') if isinstance(event.get('input'), dict) else {}
@@ -118,7 +169,7 @@ class DeepSeekHarness(Runner):
         return None
 
     def parser(self, run=None):
-        return Stream()
+        return Stream(run.step if run is not None else None)
 
     def has_session(self, record):
         return session_dir(Path(record.get('chat_home') or '.') / 'sessions', record.get('session')) is not None
@@ -129,6 +180,31 @@ class DeepSeekHarness(Runner):
             return False
         shutil.copytree(source, Path(chat_home) / 'sessions', symlinks=True, dirs_exist_ok=True)
         return True
+
+    def step_refusal(self):
+        problem = bridge_problem(self.locate())
+        return None if problem is None else f'DeepSeek Harness cannot be held to a routed step\'s rules: {problem}'
+
+    def used(self, run):
+        """Its session logs name the model and effort of every request (``request/header``, ``request/context``)."""
+        found = []
+        for path in sorted((Path(run.chat_home) / 'sessions').glob('*/session-*/session.v*.jsonl')):
+            effort = None
+            try:
+                lines = path.read_text(errors='replace').splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                data = record.get('data') if isinstance(record, dict) and isinstance(record.get('data'), dict) else {}
+                if isinstance(record, dict) and record.get('type') == 'request/header':
+                    effort = ((data.get('header') or {}).get('config') or {}).get('reasoningEffort')
+                elif isinstance(record, dict) and record.get('type') == 'request/context' and data.get('model'):
+                    found.append((str(data['model']), effort))
+        return found
 
     def _overlay(self, run, root):
         selection = {'provider': INNER_PROVIDER, 'model': run.model}
@@ -153,6 +229,9 @@ class DeepSeekHarness(Runner):
                  'timeout': int(run.hook_seconds)}]}]}}, indent=2))
             rows.append({'insert': [{'id': 'hooks-claude-code', 'name': '@deepseek-ai/dsh-hooks-claude-code',
                                      'config': {'configPath': str(config), 'projectDir': str(run.folder)}}]})
+        if run.step:
+            given = {row for power, names in STEP_ROWS.items() if run.step[power] for row in names}
+            rows += [{'id': row, 'disabled': True} for row in sorted({r for rs in STEP_ROWS.values() for r in rs} - given)]
         if run.side:
             rows += [{'id': row, 'disabled': True} for row in ('tool-bash', 'tool-web', 'tool-subagent',
                                                                'tool-subagent-fork', 'tool-workflow')]

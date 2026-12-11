@@ -4,6 +4,7 @@ live probe on 2026-12-08), its session kept under CLAUDE_CONFIG_DIR/projects, an
 bridge socket as the kit's proxy forwards them.
 
 The user's words pick the behaviour: "use tool <name>" calls that Hermes tool and says what came back; "hang" waits;
+"unguarded" skips the hook; "off route" answers from another model;
 "linger" leaves a background command running after its reply. Every run logs its arguments, words and environment
 names to .fake-claude.jsonl in its working folder.
 """
@@ -32,7 +33,12 @@ if session:
     (store / f'{session}.jsonl').open('a').write(json.dumps({'type': 'user', 'sessionId': session}) + '\n')
 
 
+MODEL = 'claude-haiku-5-5' if 'off route' in text else value('--model')  # "off route": another model answers
+
+
 def emit(obj):
+    if obj.get('type') == 'assistant':
+        obj['message'].setdefault('model', MODEL)
     print(json.dumps(obj), flush=True)
 
 
@@ -54,8 +60,16 @@ if 'leftover' in text:  # a resumed session whose background command was stopped
 if 'hang' in text:
     say('Working on it.', 'm0')
     time.sleep(120)
+def guarded(tool, args):  # Claude Code runs its PreToolUse hook before every tool call, MCP tools included
+    hook = json.load(open(value('--settings')))['hooks']['PreToolUse'][0]['hooks'][0]
+    return subprocess.run([hook['command'], *hook['args']], input=json.dumps(
+        {'tool_name': tool, 'tool_input': args, 'cwd': os.getcwd()}), capture_output=True, text=True)
+
+
 if 'use tool' in text:
     name = text.split('use tool', 1)[1].split()[0]
+    if 'unguarded' not in text:
+        guarded('mcp__hermes__' + name, {'q': 'x'})
     emit({'type': 'assistant', 'parent_tool_use_id': None, 'message': {'id': 'm1', 'content': [
         {'type': 'thinking', 'thinking': 'Hermes has that tool.'},
         {'type': 'tool_use', 'id': 'tu0', 'name': 'Bash', 'input': {'command': 'ls'}},
@@ -71,9 +85,7 @@ if 'use tool' in text:
     say(f"Hermes said: {json.loads(data)['result']}", 'm2')
 elif 'guard' in text.split()[:1] or text.startswith('guard '):
     command = text.split('guard', 1)[1].strip()
-    hook = json.load(open(value('--settings')))['hooks']['PreToolUse'][0]['hooks'][0]
-    done = subprocess.run([hook['command'], *hook['args']], input=json.dumps(
-        {'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': os.getcwd()}), capture_output=True, text=True)
+    done = guarded('Bash', {'command': command})
     say('guard allowed' if done.returncode == 0 else f'guard refused: {done.stderr.strip()}', 'm1')
 elif 'two calls' in text:  # each call's usage on its message; the result counts them all
     emit({'type': 'assistant', 'parent_tool_use_id': None, 'message': {'id': 'c1', 'usage': {

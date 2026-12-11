@@ -4,7 +4,7 @@ Hermes in your own coding sessions. Codex CLI, Claude Code, Antigravity and Open
 memory and tools when you ask for them, and can see and steer the work your Hermes runs. An ordinary Hermes plugin on
 documented surfaces, with a reversible setup per harness.
 
-Version 0.9.1 · Hermes 0.23.0 or later · macOS or Linux
+Version 0.14.1 · Hermes 0.23.0 or later · macOS or Linux
 
 ## 1. What it achieves
 
@@ -42,6 +42,9 @@ Version 0.9.1 · Hermes 0.23.0 or later · macOS or Linux
   your next message; your stop stops it. Before it pushes, publishes, uses sudo, installs system-wide, changes an
   account or config, or writes outside the chat's folder, Hermes asks you in the chat, as for its own tools; you
   set each of those to ask, allow or refuse.
+- **Coding harnesses for routed work (0.14.0).** With agent-routing 1.40.0 or later, any of these models except
+  OpenCode's can also run a step of a routed job: pick it for a tier in routing's settings or name it in your
+  instruction. The step runs under routing's rules, not your chat settings.
 - **One command per harness, and one to undo it.** `hermes hub setup <harness>` backs up and writes what that harness
   needs; `hermes hub undo <harness>` restores it, keeping any change you made since.
 
@@ -51,7 +54,7 @@ Version 0.9.1 · Hermes 0.23.0 or later · macOS or Linux
 
 You need Hermes 0.23.0 or later. The priors work without the gateway; the `hermes` tools need it running (best as a
 background service, `hermes gateway install`). For recall, Hermes's Hindsight memory server; for `hermes_routing`,
-agent-routing 1.27.0 or later.
+agent-routing 1.27.0 or later (1.40.0 for steps in coding harnesses).
 
 ```bash
 git clone https://github.com/Jenseits-von-Wissenschaft/hermes-hub.git
@@ -115,6 +118,23 @@ Plugins → hermes-hub, or:
 ```bash
 hermes hub guard                  # each category
 hermes hub guard push allow       # or ask, or refuse
+```
+
+**Code blocks.** A chat on a harness model lays its replies out for Hermes: Markdown, with each command or script in its
+own block. Hermes tells a chat you started in a terminal to write plain text, and keeps saying so when you open it in the
+desktop app; the hub corrects that for its models. For models outside a harness, set Hermes's own line once (it counts
+for new chats, and for a chat under way after Hermes compresses it):
+
+```yaml
+# ~/.hermes/config.yaml
+platform_hints:
+  cli:
+    replace: >-
+      You are in a Hermes chat that was started in a terminal and is also read in the Hermes desktop app, which renders
+      full Markdown (the terminal strips it). Write Markdown. Put every command, script, code, config or log in its own
+      fenced code block that names its language, with nothing else inside, and paths and identifiers in backticks; text
+      between two dollar signs outside code is drawn as a formula. There is no attachment channel: deliver a file by
+      stating its absolute path.
 ```
 
 **Choose per harness.** Off, When I ask or Always, applied at once, with no setup and no restart:
@@ -278,13 +298,13 @@ Under `~/.hermes/plugin-data/hermes-hub/`:
 
 Codex CLI, Claude Code, Antigravity and OpenCode are supported, hub sessions are kept in Hermes's memory
 (0.10.0, HB4), and Claude Code, Codex CLI, Antigravity, DeepSeek Harness and OpenCode are models of Hermes chats
-(0.12.0 and 0.13.0, HB7–HB8), with agent-routing's orchestrator retired. Kimi Code is set aside. See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
+(0.12.0 and 0.13.0, HB7–HB8) and run agent-routing's steps in harnesses (0.14.0, HB9). Kimi Code is set aside. See [docs/ROADMAP.md](docs/ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ### Development
 
 ```
 plugin/hermes-hub/   the installable plugin: hub/ (servers, CLI, setup, harness_kit), bin/, desktop/plugin.js
-tests/               offline tests (89)
+tests/               offline tests (155)
 scripts/             install.py, check.sh, live/ (real claude and agy in scratch homes, no model call)
 ```
 
@@ -293,6 +313,6 @@ scripts/check.sh                                                     # tests, pl
 ~/.hermes/hermes-agent/venv/bin/python scripts/live/setup_check.py   # setup, a second setup and undo in scratch homes
 ```
 
-`hub/harness_kit` is the master copy of the harness code shared with agent-routing. To change it, change it here and
-commit, then run `scripts/sync-kit.py` in routing, which copies it and writes `harness_kit.pin.json`. Routing's tests
+`hub/harness_kit` is the harness code; agent-routing keeps a copy of two of its files (`redact.py`, `rules.py`). To change
+those, change them here and commit, then run `scripts/sync-kit.py` in routing, which copies them and writes `harness_kit.pin.json`. Routing's tests
 fail when its copy drifts. Neither plugin imports the other.

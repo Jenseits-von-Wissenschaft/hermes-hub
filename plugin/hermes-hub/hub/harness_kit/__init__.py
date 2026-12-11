@@ -18,6 +18,6 @@ The master copy lives in hermes-hub (``plugin/hermes-hub/hub/harness_kit``). age
 Rules for this package: standard library and Hermes's own modules only, and never an import of the plugin that
 carries it (each carrying plugin's tests check both), so the same files can move between plugins unchanged.
 """
-# 0.7.0: the guard's categories (ask, allow or refuse each), its asking Hermes over the run's approval socket, Antigravity's and OpenCode's call shapes; 0.6.0: guard (hermes-hub's harness models); 0.5.0: OpenCode (its MCP entry and what the hub's OpenCode plugin reads); 0.4.2: memory servers' tools that change memory are never served; 0.4.1: a backlog of 128;
+# 0.8.0: the guard's rules for a routed step, and a message given with a tool call; 0.7.0: the guard's categories (ask, allow or refuse each), its asking Hermes over the run's approval socket, Antigravity's and OpenCode's call shapes; 0.6.0: guard (hermes-hub's harness models); 0.5.0: OpenCode (its MCP entry and what the hub's OpenCode plugin reads); 0.4.2: memory servers' tools that change memory are never served; 0.4.1: a backlog of 128;
 # 0.4.0: the proxy outlives a server restart and forwards _meta
-VERSION = '0.7.0'
+VERSION = '0.8.0'

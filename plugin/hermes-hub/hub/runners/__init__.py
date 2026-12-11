@@ -4,7 +4,8 @@ A runner knows its harness: the models it offers, how to start one turn (and a s
 how its sessions are continued and removed. The engine (``hub/models.py``) does the rest: the chat, Hermes's tools,
 the guard and its approvals, the record of sessions.
 
-Events a runner's parser gives: ``('session', id)``, ``('text', piece)``, ``('thinking', piece)`` and
+Events a runner's parser gives: ``('session', id)``, ``('text', piece)``, ``('thinking', piece)``, ``('model', id)``
+(the model that answered, where the stream names it) and
 ``('result', {'ok', 'text', 'usage'})``, with usage in Claude's names (``input_tokens``, ``cache_read_input_tokens``,
 ``cache_creation_input_tokens``, ``output_tokens``), which the provider turns into Hermes's.
 """
@@ -93,13 +94,13 @@ class Run:
     message: for a harness without a system prompt per call, Hermes's instructions come first in a new session),
     blocks (Claude content blocks), system (Hermes's system prompt with the hub's lines), mcp (the proxy's command
     line, or None), hook (the guard's command line, or None), hook_seconds, env, side (a side job: no tools, no
-    session), modes (the guard's modes)."""
+    session), modes (the guard's modes), step (a routed step's ``guard.step_rules``, or None: an ordinary chat)."""
 
     def __init__(self, **fields):
         self.home = self.run_dir = self.chat_home = self.folder = None
         self.folders, self.model, self.effort, self.session, self.resume = [], None, None, None, False
         self.text, self.blocks, self.system, self.mcp, self.hook = '', None, '', None, None
-        self.hook_seconds, self.env, self.side, self.modes, self.binary = 960, {}, False, {}, None
+        self.hook_seconds, self.env, self.side, self.modes, self.binary, self.step = 960, {}, False, {}, None, None
         self.__dict__.update(fields)
 
 
@@ -116,6 +117,7 @@ class Runner:
     takes_settings = False  # models(setting) reads the hub's settings
     native = NATIVE
     tool_hint = "Hermes's tools are on your MCP server `hermes`."
+    shell_always = False  # reads files through its shell, so a routed step keeps the shell (guard.step_rules)
 
     def locate(self):
         return which(self.binary)
@@ -133,6 +135,16 @@ class Runner:
 
     def ready(self):
         return bool(self.locate())
+
+    def step_refusal(self):
+        """Why this harness cannot run a routed step (agent-routing), or None. A step needs the guard before every
+        tool call, and evidence of the model that answered."""
+        return None
+
+    def used(self, run):
+        """The model requests the harness's own records of this run name: [(model, effort or None)], beside those the
+        guard's hook and the parser saw."""
+        return []
 
     def models(self):
         """[{'model', 'label', 'efforts', 'default_effort'}] the harness offers (listing only, no model call)."""

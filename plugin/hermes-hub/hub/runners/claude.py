@@ -106,6 +106,7 @@ class Stream:
 
     def __init__(self):
         self.current, self.streamed, self.fresh, self.shown, self.thought = None, set(), False, False, False
+        self.seen = set()  # the models that answered, each told once
         self.context = None  # the last top-level model call's usage: the context Claude Code works in now
 
     def _text(self, piece):
@@ -116,6 +117,11 @@ class Stream:
         out.append(('text', piece))
         return out
 
+    def _models(self, names):
+        fresh = [n for n in names if n and n not in self.seen and n != '<synthetic>']
+        self.seen.update(fresh)
+        return [('model', str(n)) for n in fresh]
+
     def feed(self, line):
         try:
             event = json.loads(line)
@@ -123,6 +129,14 @@ class Stream:
             return []
         if not isinstance(event, dict):
             return []
+        named = []
+        if event.get('type') == 'assistant' and isinstance(event.get('message'), dict):
+            named = self._models([event['message'].get('model')])
+        elif event.get('type') == 'result' and isinstance(event.get('modelUsage'), dict):
+            named = self._models(list(event['modelUsage']))
+        return named + self._feed(event)
+
+    def _feed(self, event):
         kind = event.get('type')
         if kind == 'system' and event.get('subtype') == 'init' and event.get('session_id'):
             return [('session', str(event['session_id']))]
@@ -231,6 +245,10 @@ class ClaudeCode(Runner):
                 argv += ['--effort', run.effort]
             return Launch(argv, env, run.folder, stdin=message(run.blocks or [{'type': 'text', 'text': run.text}]))
         settings = {'permissions': {'allow': list(ALLOWED)}}
+        if run.step:  # every request on the step's route, subagents' and Claude Code's own small ones too
+            env.update({'CLAUDE_CODE_SUBAGENT_MODEL': run.model, 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE': '1',
+                        'ANTHROPIC_DEFAULT_HAIKU_MODEL': run.model, 'ANTHROPIC_DEFAULT_SONNET_MODEL': run.model,
+                        'ANTHROPIC_DEFAULT_OPUS_MODEL': run.model})
         if run.hook:
             settings['hooks'] = {'PreToolUse': [{'matcher': '*', 'hooks': [
                 {'type': 'command', 'command': run.hook[0], 'args': list(run.hook[1:]), 'timeout': run.hook_seconds,
