@@ -63,6 +63,7 @@ def help_efforts():
 
 
 FAMILIES = ('fable', 'opus', 'sonnet', 'haiku')
+HERMES_LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')  # the levels Hermes's table gives Claude models
 
 
 def family_order(row):
@@ -89,7 +90,7 @@ def hermes_claude_models():
         _supports_xhigh_effort = None
     out = []
     for model in models:
-        levels = ['low', 'medium', 'high', 'max']
+        levels = [level for level in HERMES_LEVELS if level != 'xhigh']
         if _supports_xhigh_effort is None or _supports_xhigh_effort(model):
             levels.insert(3, 'xhigh')
         out.append((model, levels))
@@ -213,8 +214,10 @@ class ClaudeCode(Runner):
         for model, levels in listed:  # one row per name: Hermes lists 'claude-fable-5.1' and 'claude-fable-5-1'
             label = pretty(model)
             if label not in rows or '.' in rows[label]['model']:
-                rows[label] = {'model': model, 'label': label, 'default_effort': None,
-                               'efforts': [e for e in levels if e in efforts] or efforts}
+                # Claude Code's own levels; of those Hermes's table knows, only the ones it gives this model
+                # (Opus 4.6 has no xhigh). A level newer than Hermes's table stays.
+                takes = [e for e in efforts if e in levels or e not in HERMES_LEVELS]
+                rows[label] = {'model': model, 'label': label, 'default_effort': None, 'efforts': takes or efforts}
         return sorted(rows.values(), key=family_order)
 
     def new_session(self):

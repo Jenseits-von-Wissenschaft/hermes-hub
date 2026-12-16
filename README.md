@@ -4,7 +4,7 @@ Hermes in your own coding sessions. Codex CLI, Claude Code, Antigravity and Open
 memory and tools when you ask for them, and can see and steer the work your Hermes runs. An ordinary Hermes plugin on
 documented surfaces, with a reversible setup per harness.
 
-Version 0.14.1 · Hermes 0.23.0 or later · macOS or Linux
+Version 0.15.0 · Hermes 0.23.0 or later · macOS or Linux
 
 ## 1. What it achieves
 
@@ -106,6 +106,13 @@ Antigravity and DeepSeek Harness offer; for OpenCode, which lists hundreds, it l
 OpenCode itself (its favourites and recent ones, and your config's model) plus the setting `models_opencode`. Any
 other model a harness has can be typed with hyphens: `Kimi-K3-in-OpenCode`, `deepseek/deepseek-flash-in-OpenCode`.
 ChatGPT and Claude models are never run through OpenRouter.
+
+**Efforts.** Each model takes the reasoning efforts its harness itself offers, read from the harness: Codex CLI's model
+cache, Claude Code's `--help`, Antigravity's model list, DeepSeek Harness's config schema, OpenCode's variants. A level
+newer than the hub is kept too. Hermes can send only its own names (none, minimal, low … max, ultra), so a level beyond
+them gets a menu entry of its own that always runs at it: `GPT 6.3 Astra (Persistent) in Codex CLI`
+(`GPT-6.3-Astra-Persistent-in-Codex-CLI`) runs at Codex's `persistent`, whatever effort Hermes's control shows. The
+entry goes by itself once Hermes knows the name. agent-routing can put it in its map as a route without an effort.
 
 **What a harness model may do without asking.** Each of these is `ask` (the default), `allow` or `refuse`:
 writing outside the chat's folder (`outside`), pushing (`push`), publishing (`publish`: pull requests, issues,

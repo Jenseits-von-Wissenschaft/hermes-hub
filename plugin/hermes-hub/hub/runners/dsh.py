@@ -19,14 +19,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import Launch, Runner, cached, detail, harness_env, read_json, which
+from . import Launch, Runner, cached, detail, harness_env, ordered, read_json, which
 from ..harness_kit import guard, places
 
 APP_BINARY = Path('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh')
 INNER_PROVIDER = 'deepseek-official'
 HOOK_PACKAGES = ('dsh-hooks-claude-code', 'dsh-hook-protocol')
 KNOWN_MODELS = ('deepseek-flash',)
-EFFORTS = ('low', 'high', 'max')
+EFFORTS = ('low', 'high', 'max')  # until its own schema answers (``own_efforts``)
 
 
 def dsh_home():
@@ -41,6 +41,34 @@ def hooks_installed():
 def _version(package):
     data = read_json(dsh_home() / 'profiles' / 'headless' / 'node_modules' / '@deepseek-ai' / package / 'package.json')
     return str((data or {}).get('version') or '') or None
+
+
+def own_efforts(binary):
+    """The reasoning efforts DeepSeek Harness takes, from its own config schema (``--dump-config-schema``: the
+    ``reasoningEffort`` choices, 'off' left out); EFFORTS when it does not say."""
+    def compute():
+        if not binary:
+            return None
+        try:
+            text = subprocess.run([binary, '--profile', 'headless', '--dump-config-schema'], capture_output=True,
+                                  text=True, timeout=60, env=harness_env()).stdout
+            schema = json.loads(text)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+        found = []
+
+        def walk(node, inside=False):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key == 'const' and inside and isinstance(value, str):
+                        found.append(value)
+                    walk(value, inside or key == 'reasoningEffort')
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value, inside)
+        walk(schema)
+        return ordered(level for level in found if level.lower() not in ('off', 'none')) or None
+    return cached('dsh-efforts', 3600, compute) or list(EFFORTS)
 
 
 def own_version(binary):
@@ -160,12 +188,13 @@ class DeepSeekHarness(Runner):
         return bool(self.locate()) and ((home / '.credentials.yaml').exists() or (home / '.env').exists())
 
     def models(self):
-        return [{'model': model, 'efforts': list(EFFORTS), 'default_effort': 'high'} for model in KNOWN_MODELS]
+        efforts = own_efforts(self.locate())
+        return [{'model': model, 'efforts': efforts, 'default_effort': 'high'} for model in KNOWN_MODELS]
 
     def find(self, name):
         wanted = re.sub(r'[\s_-]+', '-', name.strip().lower())
         if wanted.startswith('deepseek-'):
-            return {'model': wanted, 'efforts': list(EFFORTS), 'default_effort': 'high'}
+            return {'model': wanted, 'efforts': own_efforts(self.locate()), 'default_effort': 'high'}
         return None
 
     def parser(self, run=None):

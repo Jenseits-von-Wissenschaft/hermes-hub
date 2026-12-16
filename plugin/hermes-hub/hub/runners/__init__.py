@@ -17,6 +17,8 @@ import shutil
 import time
 from pathlib import Path
 
+# The levels this code knows, lowest first: only for putting a harness's own list in order. A harness's level that
+# is not here (Codex's 'persistent', Dec 14) is kept all the same (``ordered``).
 LADDER = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra')
 # The only variables a harness inherits. Provider keys from Hermes's .env stay out: they would switch the harness off
 # the user's own sign-in (agent-routing's PASS_ENV).
@@ -45,8 +47,13 @@ def pretty(model):
 
 
 def ordered(levels):
-    levels = {str(level).lower() for level in levels or [] if level}
-    return [level for level in LADDER if level in levels]
+    """A harness's own levels, lowest first, every one it names. When its list is already in order (Codex's, Claude
+    Code's), a level the ladder does not know stays where the harness put it; otherwise the known ones are put in
+    order and the others come after them, as new levels so far have come at the top."""
+    seen = list(dict.fromkeys(str(level).strip().lower() for level in levels or [] if level and str(level).strip()))
+    known = [level for level in seen if level in LADDER]
+    in_order = sorted(known, key=LADDER.index)
+    return seen if known == in_order else in_order + [level for level in seen if level not in LADDER]
 
 
 def detail(args):

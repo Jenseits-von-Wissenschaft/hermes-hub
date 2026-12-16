@@ -1,5 +1,5 @@
 name: hermes-hub-models
 kind: model-provider
-version: 0.14.1
+version: 0.15.0
 description: "Hermes hub: coding harnesses (Claude Code, Codex CLI, Antigravity, DeepSeek Harness, OpenCode) as ordinary models of your Hermes chat, with your Hermes prompt, memory, tools and approvals. Part of hermes-hub."
 author: hermes-hub

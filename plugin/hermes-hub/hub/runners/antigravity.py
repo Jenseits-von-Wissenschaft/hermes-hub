@@ -23,14 +23,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import Launch, Runner, cached, detail, harness_env, ordered, which
+from . import LADDER, Launch, Runner, cached, detail, harness_env, ordered, which
 
 STORE = Path.home() / '.gemini' / 'antigravity-cli'
 FALLBACK = Path.home() / '.local' / 'bin' / 'agy'
 PLUGIN = 'hermes-hub-chat'  # not 'hermes-hub': the user's own plugin of that name would win the server's name
 PLUGIN_DIR = Path('.agents') / 'plugins' / PLUGIN
 SERVER = f'{PLUGIN}_hermes'
-EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+EFFORTS = tuple(level for level in LADDER if level != 'none')  # suffixes known to be efforts; see ``levels``
 USAGE = 'antigravity-usage.json'  # each conversation's totals after its last turn
 QUIET = ('update_steps',)
 DETAIL_KEYS = {'CommandLine': 'command', 'Path': 'path', 'TargetFile': 'path', 'AbsolutePath': 'path',
@@ -44,6 +44,23 @@ def split(slug):
         if slug.endswith('-' + effort):
             return slug[:-len(effort) - 1], effort
     return slug, None
+
+
+def levels(lines):
+    """[(base, effort or None, label)] for ``agy models``'s (slug, name) lines. A suffix this code does not know is
+    an effort too when the name shows it in brackets and the same model also comes at a known effort
+    ('gemini-4-neon-persistent', "Gemini 4 Neon (Persistent)" beside 'gemini-4-neon-high'); the Orchestrators'
+    'gemini-pro-orchestrator-neon' has no such sibling and stays a model of its own."""
+    with_known = {split(slug)[0] for slug, _ in lines if split(slug)[1]}
+    out = []
+    for slug, name in lines:
+        base, effort = split(slug)
+        head, _, tail = slug.rpartition('-')
+        if not effort and head in with_known and re.search(rf'\({re.escape(tail)}\)\s*$', name, re.I):
+            base, effort = head, tail
+        label = re.sub(rf'\s*\({re.escape(effort)}\)\s*$', '', name, flags=re.I) if effort else name
+        out.append((base, effort, label))
+    return out
 
 
 def conversation_exists(conversation):
@@ -169,17 +186,16 @@ class Antigravity(Runner):
                                       env=harness_env(ENV)).stdout
             except (OSError, subprocess.SubprocessError):
                 return None
-            found = {}
+            lines = []
             for line in text.splitlines():
                 slug, _, name = line.partition('\t')
-                if not name or not slug.strip():
-                    continue
-                base, effort = split(slug.strip())
-                label = re.sub(r'\s*\((minimal|low|medium|high|xhigh|max)\)\s*$', '', name.strip(), flags=re.I) \
-                    if effort else name.strip()
-                entry = found.setdefault(base, {'model': base, 'label': label, 'efforts': set()})
+                if name.strip() and slug.strip():
+                    lines.append((slug.strip(), name.strip()))
+            found = {}
+            for base, effort, label in levels(lines):
+                entry = found.setdefault(base, {'model': base, 'label': label, 'efforts': []})
                 if effort:
-                    entry['efforts'].add(effort)
+                    entry['efforts'].append(effort)
             return [dict(e, efforts=ordered(e['efforts'])) for e in found.values()]
         return cached('agy-models', 600, compute) or []
 

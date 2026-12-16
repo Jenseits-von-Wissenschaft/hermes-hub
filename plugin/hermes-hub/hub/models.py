@@ -77,6 +77,8 @@ ROUTING_LEDGER = Path('plugin-data') / 'agent-routing' / 'ledger.db'
 ROUTING_FOLDERS = Path('plugin-data') / 'agent-routing' / 'orchestrators'
 DEFAULT_ROUTES = (('claude-code', 'claude-opus-5-5'), ('claude-code', 'claude-sonnet-5-5'))
 HERMES_EFFORTS = {'ultra': 'max', 'minimal': 'low', 'none': 'low'}  # Hermes's levels a harness may lack
+# The effort names Hermes itself carries (its menu, /reasoning, a Kanban card), when hermes_constants cannot say.
+HERMES_LEVELS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra')
 CALL_SECONDS = 900  # how long a Hermes tool call may take (an approval, image generation); the proxy's own limit
 EXIT_GRACE_SECONDS = 30
 HEARTBEAT_SECONDS = 30
@@ -116,6 +118,32 @@ def row_of(runner, item):
             'efforts': efforts, 'default_effort': item.get('default_effort') or runner.default_effort(efforts)}
 
 
+def hermes_levels():
+    """The effort names Hermes can send (Hermes 1.0: none, minimal … ultra). A harness's level outside them can only
+    be reached through a menu entry that fixes it (``pinned``)."""
+    try:
+        from hermes_constants import VALID_REASONING_EFFORTS
+        return {'none', *(str(level).lower() for level in VALID_REASONING_EFFORTS)}
+    except Exception:
+        return set(HERMES_LEVELS)
+
+
+def pinned(runner, item, row, names=None):
+    """One more menu entry for each level of the model that Hermes has no name for (Codex's 'persistent', Dec 14):
+    'GPT 6.3 Astra (Persistent) in Codex CLI' runs at that level whatever effort Hermes sends. It goes by itself once
+    Hermes learns the name."""
+    names = hermes_levels() if names is None else names
+    base = item.get('label') or pretty(item['model'])
+    out = []
+    for level in row['efforts']:
+        if level not in names:
+            word = level[:1].upper() + level[1:]
+            label = f"{base} ({word}) in {runner.title}"  # its id has no brackets, which agent-routing's map refuses
+            out.append({'id': menu_id(f'{base} {word} in {runner.title}'), 'label': label, 'harness': runner.harness, 'model': item['model'],
+                        'efforts': [], 'default_effort': None, 'fixed_effort': level})
+    return out
+
+
 def default_routes():
     runner = harness_runners.runner('claude-code')
     return [row_of(runner, {'model': model, 'efforts': ['low', 'medium', 'high', 'xhigh', 'max']})
@@ -124,7 +152,7 @@ def default_routes():
 
 def list_routes(setting=None):
     """Every model each installed harness offers (what its CLI lists; OpenCode's own choices, see its runner)."""
-    rows, seen = [], set()
+    rows, seen, names = [], set(), hermes_levels()
     for runner in harness_runners.runners():
         try:
             if not runner.ready():
@@ -135,9 +163,10 @@ def list_routes(setting=None):
             continue
         for item in listed or []:
             row = row_of(runner, item)
-            if row['id'] not in seen:
-                seen.add(row['id'])
-                rows.append(row)
+            for entry in [row, *pinned(runner, item, row, names)]:
+                if entry['id'] not in seen:
+                    seen.add(entry['id'])
+                    rows.append(entry)
     return rows
 
 
@@ -200,6 +229,8 @@ def _norm(text):
 
 
 def pick_effort(effort, row):
+    if row.get('fixed_effort'):  # a level Hermes has no name for, fixed by its menu entry (``pinned``)
+        return row['fixed_effort']
     effort = str(effort or '').strip().lower() or None
     efforts = row.get('efforts') or []
     if not efforts:
@@ -1160,6 +1191,8 @@ class Engine:
                     raise StartError(f"{row['label']} takes {', '.join(row['efforts']) or 'no effort'}, and the step "
                                      f"asks for {step.effort or 'none'} (the call for {asked or 'none'}); an effort "
                                      'is never changed for a routed step, so nothing ran.')
+                if row.get('fixed_effort') and step.effort is None:
+                    step.effort = row['fixed_effort']  # the entry's own level: the run's evidence is held to it
         except StartError as exc:
             if step is not None:
                 step.fail(str(exc))  # the first reason stays

@@ -1,9 +1,26 @@
 # Changelog
 
-Installed in the author's Hermes: **0.14.1** (Dec 11, on Hermes v1.0.0, with agent-routing 1.40.1). Claude Code, Codex CLI, Antigravity,
-DeepSeek Harness and OpenCode are under "Hermes hub" in the model menu; every guard category is on `ask`. Codex CLI,
-Claude Code, Antigravity and OpenCode are set up for their own sessions, each on When I ask (OpenCode's plugin
-rewritten Dec 8). No Hermes tools are switched on for those sessions.
+Installed in the author's Hermes: **0.15.0** (Dec 16, on Hermes v1.0.4, with agent-routing 1.40.1; backup
+`hermes-hub-20261216T055711Z`, gateway restarted). Claude Code, Codex CLI, Antigravity, DeepSeek Harness and OpenCode
+are under "Hermes hub" in the model menu; every guard category is on `ask`. Codex CLI, Claude Code, Antigravity and
+OpenCode are set up for their own sessions, each on When I ask (OpenCode's plugin rewritten Dec 8). No Hermes tools
+are switched on for those sessions.
+
+## 0.15.0 (2026-12-14): every effort a harness offers, even one Hermes has no name for
+
+You asked (Dec 14) that the hub read the models' real reasoning efforts: ChatGPT now has `persistent`, above max and
+ultra.
+
+- **Why it was missing:** Codex CLI already listed `persistent` for GPT-6.3 Astra, but the hub kept only the levels on a
+  list of its own, which ended at `ultra`. Claude Code's levels came partly from Hermes's table, DeepSeek Harness's from
+  a list in the hub.
+- **Now** each harness's own list counts, every level on it: Codex CLI's model cache, Claude Code's `--help` (Hermes's
+  table only takes away a level a model lacks, Opus 4.6's `xhigh`), Antigravity's model names (a new suffix counts
+  beside known ones), DeepSeek Harness's config schema, OpenCode's variants.
+- **A level Hermes cannot send gets its own menu entry.** Hermes, its desktop control and Kanban know only none,
+  minimal, low … max and ultra. So `GPT 6.3 Astra (Persistent) in Codex CLI` (id
+  `GPT-6.3-Astra-Persistent-in-Codex-CLI`) always runs at `persistent`, in a chat or as a routed step, and a routed
+  step's run is checked against that level. The entry goes by itself once Hermes learns the name.
 
 ## 0.14.1 (2026-12-11): replies are laid out for Hermes, not for a terminal
 
