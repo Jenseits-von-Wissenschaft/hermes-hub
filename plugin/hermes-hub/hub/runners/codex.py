@@ -24,6 +24,7 @@ from ..harness_kit import places
 
 COMPACT_WINDOW = 200_000
 TOOL_ITEMS = ('command_execution', 'file_change', 'mcp_tool_call', 'web_search')
+RETRYING = re.compile(r'Reconnecting\.\.\. *\d+/\d+')  # a notice: Codex CLI goes on, not an end
 
 
 def user_home():
@@ -56,6 +57,7 @@ class Stream:
     def __init__(self, home=None):
         self.texts, self.shown, self.thought = {}, False, False
         self.usage, self.home, self.thread, self.calls = {}, home, None, 1
+        self.retrying = ''
 
     def _context(self, total_input, cached):
         """The context of the turn's last model call: ``turn.completed`` counts every call of the turn, and Hermes
@@ -122,10 +124,15 @@ class Stream:
             return [('result', {'ok': True, 'text': '', 'usage': {
                 'input_tokens': max(0, total - cached),
                 'cache_read_input_tokens': cached, 'output_tokens': int(usage.get('output_tokens') or 0)}})]
+        if kind == 'error' and RETRYING.match(str(event.get('message') or '')):
+            # Codex CLI tries again (then over HTTPS instead of a WebSocket) and may still answer (Dec 21: the turn
+            # ended on "Reconnecting... 2/5" and the answer that came after it was lost)
+            self.retrying = str(event['message'])
+            return [('thinking', f"↻ {' '.join(self.retrying.split())[:220]}\n")]
         if kind in ('turn.failed', 'error'):
             error = event.get('error') if isinstance(event.get('error'), dict) else {}
-            return [('result', {'ok': False, 'text': str(error.get('message') or event.get('message') or kind),
-                                'usage': {}})]
+            return [('result', {'ok': False, 'text': str(error.get('message') or event.get('message') or self.retrying
+                                                         or kind), 'usage': {}})]
         return []
 
     def end(self, code):

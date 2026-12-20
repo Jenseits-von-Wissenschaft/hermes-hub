@@ -250,3 +250,56 @@ def test_codex_reports_the_context_of_its_last_call_from_its_own_record(engine):
     pieces = turn(engine, 'GPT-6.2-Sol-in-Codex-CLI', 'recorded calls')
     usage = next(p for k, p in pieces if k == 'usage')
     assert usage == {'input_tokens': 10, 'cache_read_input_tokens': 60, 'output_tokens': 7}
+
+
+PROXY_VARS = ('HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'all_proxy', 'no_proxy')
+
+
+def test_a_harness_goes_through_the_proxy_the_system_uses(monkeypatch):
+    """Dec 21: the gateway runs without proxy variables, so Codex CLI connected directly and got Facebook's
+    certificate for chatgpt.com. The system's proxy (here what Clash Verge set) now reaches every harness."""
+    import urllib.request
+    from hermes_hub_plugin.hub import runners
+    for name in PROXY_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(urllib.request, 'getproxies_macosx_sysconf',
+                        lambda: {'http': 'http://127.0.0.1:7897', 'https': 'http://127.0.0.1:7897'}, raising=False)
+    env = runners.harness_env({'EXTRA': '1'})
+    assert env['HTTPS_PROXY'] == env['https_proxy'] == env['HTTP_PROXY'] == 'http://127.0.0.1:7897'
+    assert env['NO_PROXY'] == 'localhost,127.0.0.1,::1' and env['EXTRA'] == '1'
+
+    monkeypatch.setenv('NO_PROXY', 'corp.example')  # a lone NO_PROXY keeps its hosts and still gets the proxy
+    env = runners.harness_env()
+    assert env['HTTPS_PROXY'] == 'http://127.0.0.1:7897' and env['NO_PROXY'] == 'corp.example,localhost,127.0.0.1,::1'
+
+    monkeypatch.setenv('HTTPS_PROXY', 'http://proxy.example:3128')  # Hermes's own variables win, passed as they are
+    env = runners.harness_env()
+    assert env['HTTPS_PROXY'] == 'http://proxy.example:3128' and 'HTTP_PROXY' not in env
+
+    for name in PROXY_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(urllib.request, 'getproxies_macosx_sysconf', lambda: {}, raising=False)
+    assert not set(PROXY_VARS) & set(runners.harness_env()), 'no proxy anywhere: none is made up'
+
+
+def test_codex_clis_reconnect_notices_do_not_end_the_turn():
+    """Dec 21: Codex CLI said "Reconnecting... 2/5" (a certificate for the wrong site), fell back to HTTPS and
+    answered; the hub had ended the turn on the first notice and the answer was lost. Events as Codex CLI sent them."""
+    from hermes_hub_plugin.hub.runners import codex
+    stream = codex.Stream()
+    cert = 'stream disconnected before completion: invalid peer certificate: certificate not valid for name "chatgpt.com"'
+    events = [{'type': 'thread.started', 'thread_id': 't1'}, {'type': 'turn.started'}] + [
+        {'type': 'error', 'message': f'Reconnecting... {n}/5 ({cert})'} for n in range(2, 6)] + [
+        {'type': 'item.completed', 'item': {'id': 'item_2', 'type': 'error',
+                                            'message': f'Falling back from WebSockets to HTTPS transport. {cert}'}},
+        {'type': 'item.completed', 'item': {'id': 'item_3', 'type': 'agent_message', 'text': "Test received. I'm here."}},
+        {'type': 'turn.completed', 'usage': {'input_tokens': 25205, 'cached_input_tokens': 9472, 'output_tokens': 10}}]
+    out = [piece for event in events for piece in stream.feed(json.dumps(event))]
+    assert [k for k, _ in out if k == 'result'] == ['result'] and out[-1][1]['ok'], 'one result: the answer'
+    assert ''.join(p for k, p in out if k == 'text') == "Test received. I'm here."
+    assert sum(1 for k, p in out if k == 'thinking' and p.startswith('↻ Reconnecting... ')) == 4
+
+    stream = codex.Stream()  # the tries run out and the turn fails: the failure says why
+    out = [piece for event in [{'type': 'turn.started'}, {'type': 'error', 'message': f'Reconnecting... 5/5 ({cert})'},
+                               {'type': 'turn.failed', 'error': {}}] for piece in stream.feed(json.dumps(event))]
+    assert out[-1][0] == 'result' and not out[-1][1]['ok'] and 'chatgpt.com' in out[-1][1]['text']

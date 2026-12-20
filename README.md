@@ -4,7 +4,7 @@ Hermes in your own coding sessions. Codex CLI, Claude Code, Antigravity and Open
 memory and tools when you ask for them, and can see and steer the work your Hermes runs. An ordinary Hermes plugin on
 documented surfaces, with a reversible setup per harness.
 
-Version 0.15.0 · Hermes 0.23.0 or later · macOS or Linux
+Version 0.15.1 · Hermes 0.23.0 or later · macOS or Linux
 
 ## 1. What it achieves
 
@@ -300,6 +300,14 @@ Under `~/.hermes/plugin-data/hermes-hub/`:
 `writeback` (on by default), `writeback_harnesses` (all four by default), `writeback_skip` (folders);
 `guard_outside`, `guard_push`, `guard_publish`, `guard_sudo`, `guard_install`, `guard_config` (`ask`, `allow`,
 `refuse`: what harness models may do without asking); `models_opencode` (more OpenCode models in the menu).
+
+### Network
+
+Every harness goes through the proxy your system uses (System Settings → Network, or what an app such as Clash Verge
+sets there), as of 0.15.1. The gateway runs without proxy variables and most harnesses read only those, so without
+this they connected directly: on a network where chatgpt.com resolves to another site, Codex CLI got that site's
+certificate. Proxy variables in Hermes's own environment are passed as they are; `localhost`, `127.0.0.1` and `::1`
+never go through the proxy.
 
 ### Status and what's next
 

@@ -1,10 +1,37 @@
 # Changelog
 
-Installed in the author's Hermes: **0.15.0** (Dec 16, on Hermes v1.0.4, with agent-routing 1.40.1; backup
-`hermes-hub-20261216T055711Z`, gateway restarted). Claude Code, Codex CLI, Antigravity, DeepSeek Harness and OpenCode
+Installed in the author's Hermes: **0.15.1** (Dec 21, with agent-routing 1.41.0; backup
+`hermes-hub-20261220T221452Z`, gateway restarted). Claude Code, Codex CLI, Antigravity, DeepSeek Harness and OpenCode
 are under "Hermes hub" in the model menu; every guard category is on `ask`. Codex CLI, Claude Code, Antigravity and
 OpenCode are set up for their own sessions, each on When I ask (OpenCode's plugin rewritten Dec 8). No Hermes tools
 are switched on for those sessions.
+
+## 0.15.1 (2026-12-21): harnesses use your proxy; a harness that cannot start says why
+
+You reported (Dec 21) that a chat on Fable 5.2 in Claude Code ended with "stopped with an error:" and nothing after it.
+
+- **Why it was empty:** Claude Code could not load your organisation's settings from Anthropic, and it refuses to
+  start without them. It gave its reason in a field the hub did not read, so the hub printed an empty reason.
+- **Now** the chat shows Claude Code's own words. For this failure it adds what helped on Dec 21: if your network is
+  fine, run `claude` once in a terminal; once it starts there, the next message in Hermes works. When a harness gives
+  no reason at all, the chat shows the last lines it printed instead.
+- Why the copy Hermes started could not load the settings on its own is not known: a minute later both could reach
+  Anthropic. The `claude` run in a terminal renewed the sign-in and loaded the settings, and Hermes's runs have worked
+  since.
+
+You reported (Dec 21) that GPT 6.3 Astra in Codex CLI stopped with "Reconnecting... 2/5 … certificate not valid for
+name chatgpt.com; certificate is only valid for *.facebook.com".
+
+- **Why:** on your network chatgpt.com resolves to a Facebook address, so a direct connection reaches the wrong site.
+  Your apps go through your proxy (Clash Verge, port 7897). The gateway runs without proxy variables, and Codex CLI and
+  Claude Code read only those, so they connected directly. Hermes's own requests read the system's proxy settings and
+  were not affected.
+- **Now** every harness the hub starts gets the proxy your system uses (System Settings → Network, which Clash Verge
+  sets). Proxy variables Hermes already has are passed as they are; local addresses never go through the proxy.
+  Checked with Codex CLI: without the proxy it failed on the certificate and retried; with it, it answered at once.
+- **A notice is not an end.** Codex CLI's "Reconnecting... n/5" ended the turn, although Codex CLI then switched from a
+  WebSocket to HTTPS and answered. The notices now show among its working lines, and the turn ends only when Codex CLI
+  is done or gives up.
 
 ## 0.15.0 (2026-12-14): every effort a harness offers, even one Hermes has no name for
 

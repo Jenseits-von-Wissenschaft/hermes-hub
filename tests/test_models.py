@@ -71,6 +71,16 @@ def test_claude_codes_own_empty_turn_on_resume_is_not_taken_for_the_reply(engine
     assert ('stop', None) == pieces[-1]
 
 
+def test_a_harness_that_cannot_start_says_why(engine):
+    """Dec 21: Claude Code could not load the organisation's settings and refused to start; its reason came in
+    ``errors`` with no ``result``, and the chat read "stopped with an error:" and nothing more."""
+    said = texts(turn(engine, [SYSTEM, {'role': 'user', 'content': 'no settings today'}]))
+    assert "stopped with an error: Claude Code couldn't reach Anthropic to load your organization's settings" in said
+    assert 'run `claude` once in a terminal' in said
+    said = texts(turn(engine, [SYSTEM, {'role': 'user', 'content': 'silent failure'}], session='local-chat-2'))
+    assert 'stopped with an error and gave no reason.' in said and 'the reason on stderr only' in said
+
+
 def test_the_usage_hermes_sees_is_the_context_of_claude_codes_last_call(engine):
     """Dec 9: the result's usage counts every call of the turn (4.3 million for 114 messages), and Hermes takes the
     prompt size for the chat's: it compacted the chat on every turn. Subagents' calls are not the chat's context."""

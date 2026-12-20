@@ -82,8 +82,41 @@ def which(binary, *fallbacks):
     return None
 
 
+PROXY_NAMES = ('https_proxy', 'http_proxy', 'all_proxy')
+LOCAL_HOSTS = ('localhost', '127.0.0.1', '::1')
+
+
+def proxy_env():
+    """The proxy the user's own apps go through, for the harness. The gateway runs under launchd without proxy
+    variables; Hermes's own Python reads the system's proxy settings, but Codex CLI and Claude Code read only the
+    variables, so they connected directly. Dec 21, on a network where chatgpt.com resolves to a Facebook address,
+    Codex CLI got Facebook's certificate and gave up. Proxy variables Hermes has are passed as they are; without
+    any, the system's proxy (System Settings → Network, or what an app such as Clash Verge set there) is used."""
+    given = {name: value for name, value in os.environ.items()
+             if name.lower() in PROXY_NAMES + ('no_proxy',) and value}
+    if any(name.lower() in PROXY_NAMES for name in given):
+        return given
+    try:  # macOS's own reader: urllib's getproxies() stops at a lone NO_PROXY variable
+        import urllib.request
+        system = (getattr(urllib.request, 'getproxies_macosx_sysconf', None) or urllib.request.getproxies)()
+    except Exception:  # no system settings to read: the harness connects as it would anyway
+        return given
+    env = dict(given)
+    for scheme in ('https', 'http'):
+        url = str(system.get(scheme) or '')
+        if url.startswith(('http://', 'https://', 'socks')):
+            env[f'{scheme.upper()}_PROXY'] = env[f'{scheme}_proxy'] = url
+    if len(env) == len(given):
+        return given
+    skip = [h.strip() for h in str(given.get('NO_PROXY') or given.get('no_proxy') or system.get('no') or '').split(',')]
+    skip = ','.join(dict.fromkeys([h for h in skip if h] + list(LOCAL_HOSTS)))
+    env['NO_PROXY'] = env['no_proxy'] = skip
+    return env
+
+
 def harness_env(extra=None):
     env = {name: os.environ[name] for name in PASS_ENV if name in os.environ}
+    env.update(proxy_env())
     env['PATH'] = search_path()
     env.update(extra or {})
     return env

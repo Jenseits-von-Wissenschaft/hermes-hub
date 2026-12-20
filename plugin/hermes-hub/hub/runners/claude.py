@@ -98,6 +98,23 @@ def hermes_claude_models():
 
 
 CONTEXT_KEYS = ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')
+# Claude Code that cannot load the organisation's settings refuses to start. On Dec 21 a Claude Code started in a
+# terminal loaded them (and renewed the sign-in), and the hub's runs worked again.
+STARTUP_HINTS = {'org_config_required_unavailable': (
+    'Hermes hub: if your network is fine, run `claude` once in a terminal; when it starts there, it has loaded '
+    'the settings, and the next message here works again.')}
+
+
+def failure_reason(event):
+    """Why a failed result ended the turn: Claude Code puts a start-up failure in ``errors`` and gives no
+    ``result`` (Dec 21: the chat read "stopped with an error:" and nothing more)."""
+    errors = event.get('errors') if isinstance(event.get('errors'), list) else []
+    text = ' '.join(str(e).strip() for e in errors if str(e).strip())
+    reason = str(event.get('startup_failure_reason') or '')
+    if not text:
+        text = reason.replace('_', ' ') if reason else ''
+    hint = STARTUP_HINTS.get(reason)
+    return f'{text}\n\n{hint}' if text and hint else text
 
 
 class Stream:
@@ -195,7 +212,10 @@ class Stream:
             if self.context:  # the result's input counts every call of the turn; Hermes reads it as the chat's size
                 usage.update({k: int(self.context.get(k) or 0) for k in CONTEXT_KEYS})
             ok = event.get('subtype') == 'success' and not event.get('is_error')
-            return [('result', {'ok': ok, 'text': str(event.get('result') or ''), 'usage': usage})]
+            text = str(event.get('result') or '')
+            if not ok and not text.strip():
+                text = failure_reason(event)
+            return [('result', {'ok': ok, 'text': text, 'usage': usage})]
         return []
 
 

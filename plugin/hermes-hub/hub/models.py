@@ -1067,7 +1067,10 @@ class Engine:
                         turn.step.flush()
                         turn.step.save(state='ended' if info['ok'] else 'failed')
                     if not info['ok'] and not turn.segment:
-                        yield 'text', f"Hermes hub: {turn.label} stopped with an error: {info['text'][:500]}"
+                        reason = str(info.get('text') or '').strip()[:1200]
+                        yield 'text', (f'Hermes hub: {turn.label} stopped with an error: {reason}' if reason else
+                                       f'Hermes hub: {turn.label} stopped with an error and gave no reason.'
+                                       + _tail(turn.run_dir))
                     elif info['ok'] and not turn.segment and info.get('text'):
                         turn.segment.append(info['text'])
                         yield 'text', info['text']
