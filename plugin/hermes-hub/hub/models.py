@@ -267,6 +267,15 @@ def resolve(home, model, effort=None):
     wanted = _norm(model)
     rows = routes(home)
     found = next((row for row in rows if wanted in (_norm(row['id']), _norm(row['label']))), None)
+    # Older chats stored the pinned Codex id. Keep its exact effort without advertising a second model.
+    if not found and wanted in ('gpt-6.3-astra-persistent-in-codex-cli', 'gpt-6.3-astra-(persistent)-in-codex-cli'):
+        base = next((row for row in rows if row['harness'] == 'codex-cli' and row['model'] == 'gpt-6.3-astra'
+                     and 'persistent' in row.get('efforts', [])), None)
+        if base:
+            found = dict(base, id='GPT-6.3-Astra-Persistent-in-Codex-CLI', efforts=[], default_effort=None,
+                         fixed_effort='persistent')
+        else:
+            raise ValueError('Codex CLI no longer lists Persistent for GPT 6.3 Astra')
     found = found or next((row for row in rows if _norm(row['model']) == wanted), None) or typed(model)
     if not found:
         raise ValueError(f'{model} is not one of the Hermes hub models (type "<model> in <harness>" for one the '
@@ -937,8 +946,14 @@ class Engine:
         self.gate = gate or hermes_gate
         self.now = now
         self.swept = 0.0
+        self.catalog_listener = None
         self.replaced = False  # Hermes loaded the plugin again: the next engine has the turns
         threading.Thread(target=self._reap, name='hermes-hub-models', daemon=True).start()
+
+    def refresh_catalog(self):
+        data = write_catalog(self.home, self._setting)
+        if self.catalog_listener and not self.replaced:
+            self.catalog_listener(data.get('routes') or [])
 
     def _reap(self):
         while not self.replaced:
@@ -951,7 +966,7 @@ class Engine:
                 self.swept = time.time()
                 try:
                     self.sweep()
-                    write_catalog(self.home, self._setting)
+                    self.refresh_catalog()
                 except Exception:
                     log.debug('hermes-hub: hourly sweep failed', exc_info=True)
 
@@ -1768,6 +1783,7 @@ def attach():
         profile.stop_handler = engine().stop_step
         profile.note_handler = engine().note_step
         profile.routes_source = lambda: routes(home)
+        engine().catalog_listener = getattr(profile, 'refresh_efforts', None)
     except Exception:
         return False
     return True
@@ -1795,10 +1811,10 @@ def llm_request(**payload):
         return None
 
 
-def _list_in_background(home):
+def _list_in_background(hub):
     def run():
         try:
-            write_catalog(home, _setting_from_ctx)
+            hub.refresh_catalog()
         except Exception:
             log.debug('hermes-hub: harness models menu not written', exc_info=True)
     threading.Thread(target=run, name='hermes-hub-menu', daemon=True).start()
@@ -1816,9 +1832,8 @@ def register(ctx):
         ctx.register_hook('on_session_delete', on_session_delete)
     except Exception:
         log.debug('hermes-hub: no on_session_delete hook in this Hermes', exc_info=True)
-    if not in_kanban():
-        _list_in_background(hermes_home())
-    attach()
+    if attach() and not in_kanban():  # only a loaded provider needs a live catalog
+        _list_in_background(engine())
 
 
 def on_session_delete(session_id=None, reason=None, deleted_ids=None, **_):

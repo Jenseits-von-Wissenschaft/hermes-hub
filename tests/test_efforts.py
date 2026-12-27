@@ -95,3 +95,137 @@ def test_a_routed_step_on_a_fixed_level_entry_runs_at_that_level(home, tmp_path,
     assert (found['state'], found['problem'], found['effort']) == ('ended', None, 'persistent')
     run = json.loads((folder / '.fake-claude.jsonl').read_text().splitlines()[-1])
     assert 'CLAUDE_CODE_EFFORT_LEVEL' in run['env'], 'the harness was given an effort'
+
+
+def test_old_persistent_id_still_runs_at_its_level_after_a_catalog_refresh(home):
+    import pytest
+    row = models.row_of(harness_runners.runner('codex-cli'), {'model': 'gpt-6.3-astra', 'efforts': ['max', 'persistent']})
+    path = home / models.CATALOG
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({'routes': [row]}))
+    for name in (PINNED, 'GPT 6.3 Astra (Persistent) in Codex CLI'):
+        found, effort = models.resolve(home, name, 'medium')
+        assert (found['model'], found['fixed_effort'], effort) == ('gpt-6.3-astra', 'persistent', 'persistent')
+    row['efforts'].remove('persistent')
+    path.write_text(json.dumps({'routes': [row]}))
+    with pytest.raises(ValueError, match='no longer lists'):
+        models.resolve(home, PINNED)
+
+
+def test_codex_levels_in_hermes_picker_and_transport(home, monkeypatch):
+    import pytest
+    from test_models import provider_plugin
+    monkeypatch.setenv('HERMES_HOME', str(home))
+    plugin = provider_plugin()
+    policy = pytest.importorskip('hermes_cli.reasoning_persistent')
+    from agent import reasoning_effort
+    from agent.transports.chat_completions import ChatCompletionsTransport
+    from hermes_cli.inventory import _apply_capabilities
+    from hermes_cli.main_provider_setup import _main_model_reasoning_efforts
+    from test_runners import FAKE, log
+
+    runner = harness_runners.runner('codex-cli')
+    levels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
+    item = {'model': 'gpt-6.3-astra', 'efforts': levels}
+    row = models.row_of(runner, item)
+    other = models.row_of(runner, {'model': 'gpt-6.2-sol', 'efforts': levels[:-1]})
+    path = home / models.CATALOG
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({'routes': [row, other, *models.pinned(runner, item, row, HERMES)]}))
+    profile = plugin.get_provider_profile(plugin.NAME)
+    model = row['id']
+    assert profile.fetch_models() == [model, other['id']]
+    assert [m['id'] for m in profile.discover_models()] == profile.fetch_models()
+    assert _main_model_reasoning_efforts(model, plugin.NAME) == levels
+    rows = [dict(slug=plugin.NAME, models=profile.fetch_models())]
+    _apply_capabilities(rows, metadata_config={})
+    caps = rows[0]['capabilities']
+    assert caps[model]['reasoning_efforts'] == levels and caps[model]['persistent_reasoning']
+    assert caps[other['id']]['reasoning_efforts'] == levels[:-1] and not caps[other['id']].get('persistent_reasoning')
+    assert policy.persistent_rejection('persistent', plugin.NAME, other['id'])
+    assert policy.persistent_rejection('persistent', 'custom', model, 'https://example.invalid')
+    assert reasoning_effort.route_effort('ultra', 'custom', model, 'chat_completions', 'https://example.invalid') == 'max'
+    assert reasoning_effort.offered_effort_levels(plugin.NAME, model) == ('none', *levels)
+    # Repeat discovery without stacking wrappers. Use the real Hermes transport and a recording Codex executable.
+    wrapped = reasoning_effort.explicit_route_efforts
+    plugin.effort_compat.install(plugin._codex_levels)
+    assert reasoning_effort.explicit_route_efforts is wrapped
+    monkeypatch.setenv('CODEX_HOME', str(home / 'test-codex'))
+    engine = models.Engine(home, binaries={'codex-cli': FAKE}, setting=lambda key: 'allow')
+    monkeypatch.setattr(profile, 'turn_handler', engine.turn)
+    client = profile.create_client()
+    messages = [SYSTEM]
+    for level in ['ultra', 'persistent', 'max']:
+        assert not policy.persistent_rejection(level, plugin.NAME, model, profile.base_url, 'chat_completions')
+        assert reasoning_effort.session_effort_wire(level, plugin.NAME, model, 'chat_completions', profile.base_url) == level
+        messages.append({'role': 'user', 'content': 'check ' + level})
+        request = ChatCompletionsTransport().build_kwargs(
+            model, messages, provider_profile=profile, base_url=profile.base_url, reasoning_config={'effort': level})
+        assert request['reasoning_effort'] == level
+        reply = client.chat.completions.create(**request, metadata={'hermes_hub': {'session_id': 'local-chat-9'}})
+        messages.append({'role': 'assistant', 'content': reply.choices[0].message.content})
+        args = log(engine)[-1]['args']
+        assert args[args.index('-m') + 1] == 'gpt-6.3-astra'
+        assert f'model_reasoning_effort="{level}"' in args
+        assert ('resume' in args) == (level != 'ultra')
+
+
+def test_effort_fallbacks_survive_a_partial_hermes_upgrade(home, monkeypatch):
+    import pytest
+    from test_models import provider_plugin
+    monkeypatch.setenv('HERMES_HOME', str(home))
+    plugin = provider_plugin()
+    policy = pytest.importorskip('hermes_cli.reasoning_persistent')
+    import hermes_cli
+    from agent import codex_service_tiers, reasoning_effort
+
+    monkeypatch.setattr(hermes_cli, '__version__', '99.0.0', raising=False)
+    profile = plugin.get_provider_profile(plugin.NAME)
+    profile.refresh_efforts([{'id': 'astra', 'harness': 'codex-cli', 'efforts': ['ultra', 'persistent']}])
+
+    # A deleted helper and a new keyword on another helper must not disable the remaining fallbacks.
+    monkeypatch.delattr(codex_service_tiers, 'persistent_offered')
+    monkeypatch.setattr(policy, 'persistent_available', lambda provider, model, *, new_option: new_option)
+    monkeypatch.setattr(reasoning_effort, 'explicit_route_efforts',
+                        lambda provider, model, *, declared=(): declared)
+    plugin.effort_compat.install(plugin._codex_levels)
+    assert policy.persistent_available(plugin.NAME, 'astra', new_option=False)
+    assert not policy.persistent_available('elsewhere', 'astra', new_option=False)
+    assert policy.persistent_available('elsewhere', 'astra', new_option=True)
+    assert reasoning_effort.explicit_route_efforts(plugin.NAME, 'astra') == ('ultra', 'persistent')
+    assert reasoning_effort.explicit_route_efforts(plugin.NAME, 'astra', declared=('high',)) == ('high',)
+    # A changed contract or a broken Hub lookup must leave Hermes's own answer alone.
+    def renamed(route, model):
+        return False
+
+    assert plugin.effort_compat._fallback(renamed, plugin._codex_levels, persistent=True) is renamed
+    monkeypatch.setattr(profile, 'supported_reasoning_efforts', lambda model: 1 / 0)
+    assert not policy.persistent_available(plugin.NAME, 'astra', new_option=False)
+    assert reasoning_effort.explicit_route_efforts(plugin.NAME, 'astra') == ()
+
+
+def test_profile_effort_lookup_uses_only_the_last_catalog_snapshot(home, monkeypatch):
+    from test_models import provider_plugin
+    monkeypatch.setenv('HERMES_HOME', str(home))
+    plugin = provider_plugin()
+    profile = plugin.get_provider_profile(plugin.NAME)
+    row = {'id': 'astra', 'harness': 'codex-cli', 'efforts': ['ultra', 'persistent']}
+    profile.refresh_efforts([row, dict(row, id='empty', efforts=[])])
+    monkeypatch.setattr(profile, '_routes', lambda: (_ for _ in ()).throw(AssertionError('unexpected catalog read')))
+    assert profile.supported_reasoning_efforts('ASTRA') == ('ultra', 'persistent')
+    assert profile.supported_reasoning_efforts('empty') == ()
+    assert profile.supported_reasoning_efforts('unknown') is None
+    engine = models.Engine(home)
+    engine.catalog_listener = profile.refresh_efforts
+    monkeypatch.setattr(models, 'write_catalog', lambda *_: {'routes': [dict(row, efforts=['ultra'])]})
+    engine.refresh_catalog()
+    assert profile.supported_reasoning_efforts('astra') == ('ultra',)
+    assert profile.supported_reasoning_efforts('empty') is None
+
+
+def test_registration_without_a_model_provider_does_not_launch_a_catalog_worker(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(models, 'CTX', None)
+    monkeypatch.setattr(models, 'attach', lambda: False)
+    monkeypatch.setattr(models, 'engine', lambda: (_ for _ in ()).throw(AssertionError('no provider to serve')))
+    models.register(SimpleNamespace())

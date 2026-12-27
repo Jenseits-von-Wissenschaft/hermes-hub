@@ -8,5 +8,5 @@
 - ``models``: harness models as ordinary models of a Hermes chat (HB7; the provider is plugin/hermes-hub-models).
 - ``harness_kit``: the master copy of the harness code shared with agent-routing.
 """
-VERSION = '0.15.1'
+VERSION = '0.15.3'
 NAME = 'hermes-hub'

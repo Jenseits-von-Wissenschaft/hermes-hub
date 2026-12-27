@@ -256,16 +256,10 @@ def test_two_processes_do_not_lose_each_others_chats(home):
 
 
 def test_the_provider_hands_routings_grant_on():
-    pytest.importorskip('providers')
-    import importlib.util
-    from conftest import ROOT
-    from providers import get_provider_profile
-    spec = importlib.util.spec_from_file_location('hub_models_provider_steps',
-                                                  ROOT / 'plugin' / 'hermes-hub-models' / '__init__.py')
-    plugin = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(plugin)
+    from test_models import provider_plugin
+    plugin = provider_plugin()
     seen = []
-    get_provider_profile('hermes-hub').turn_handler = lambda **kw: seen.append(kw['info']) or iter([('stop', None)])
+    plugin.get_provider_profile('hermes-hub').turn_handler = lambda **kw: seen.append(kw['info']) or iter([('stop', None)])
     plugin.Client().chat.completions.create(model=MODEL, messages=[], metadata={
         'hermes_hub': {'session_id': 's'}, 'routed_step': {'task': 't_1'}})
     assert seen == [{'session_id': 's', 'step': {'task': 't_1'}}]

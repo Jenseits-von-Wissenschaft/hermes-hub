@@ -1,10 +1,23 @@
 # Changelog
 
-Installed in the author's Hermes: **0.15.1** (Dec 21, with agent-routing 1.41.0; backup
-`hermes-hub-20261220T221452Z`, gateway restarted). Claude Code, Codex CLI, Antigravity, DeepSeek Harness and OpenCode
-are under "Hermes hub" in the model menu; every guard category is on `ask`. Codex CLI, Claude Code, Antigravity and
-OpenCode are set up for their own sessions, each on When I ask (OpenCode's plugin rewritten Dec 8). No Hermes tools
-are switched on for those sessions.
+Local installation **0.15.3** (Dec 27, backup `hermes-hub-20261227T025755Z`, gateway restarted).
+The live gateway lists one GPT 6.3 Astra in Codex CLI entry with Ultra and Persistent. The provider's three
+runtime overrides work locally but fail Hermes 1.1.1's catalog admission check.
+
+## 0.15.3 (2026-12-27) — Independent effort checks across Hermes updates
+
+- Use the provider's cached effort list for both documented hooks. Refresh it on discovery and catalog changes.
+- Isolate three local compatibility fallbacks. Hermes's own declared levels and positive Persistent answers
+  take precedence. Missing helpers and release numbers cannot disable the other checks.
+- Verify partial upgrades, keyword changes, profile lookup failures and catalog refreshes in the offline suite.
+
+## 0.15.2 (2026-12-26) — Ultra and Persistent on one Codex CLI model
+
+- The Hub provider now reports the levels each Codex CLI model offers to the Hermes picker and accepts
+  Persistent on eligible models. A chat keeps the chosen effort through the Hermes transport and Codex resume.
+- GPT 6.3 Astra has one menu entry on Hermes 1.1.1. The older Persistent ID still selects that effort in saved chats.
+- Regression tests exercise the Desktop capability payload, selection checks, request construction, and the
+  command arguments of a recording Codex stand-in.
 
 ## 0.15.1 (2026-12-21): harnesses use your proxy; a harness that cannot start says why
 

@@ -22,9 +22,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from providers import get_provider_profile, register_provider
-from providers.base import ProviderProfile
+try:
+    from hermes_sdk.providers import ProviderProfile
+except ImportError:  # pre-SDK Hermes
+    from providers.base import ProviderProfile
+
+from . import effort_compat
 
 NAME = 'hermes-hub'
+ENDPOINT = 'hub://harness'
 CATALOG = Path('plugin-data') / 'hermes-hub' / 'models.json'
 CONTEXT_WINDOW = 1_000_000  # the harness keeps and summarises its own history; Hermes need not compress the chat
 IMAGE_TOKENS = 1500  # what one picture is counted as in a chat's size
@@ -174,7 +180,7 @@ class Client:
 
     def __init__(self, **kwargs):
         self.api_key = kwargs.get('api_key') or 'hermes-hub'
-        self.base_url = kwargs.get('base_url') or 'hub://harness'
+        self.base_url = kwargs.get('base_url') or ENDPOINT
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
         self.is_closed = False
 
@@ -237,11 +243,48 @@ class HubProfile(ProviderProfile):
             pass
         return list(DEFAULTS)
 
+    def refresh_efforts(self, rows):
+        """Publish a complete per-profile snapshot when Hub lists models, never during an effort lookup."""
+        levels = {}
+        for row in rows:
+            if not isinstance(row, dict) or row.get('harness') != 'codex-cli' or row.get('fixed_effort'):
+                continue
+            efforts = row.get('efforts')
+            if not isinstance(efforts, (list, tuple)) or not all(isinstance(e, str) for e in efforts):
+                continue
+            efforts = tuple(efforts)
+            for field in ('id', 'label', 'model'):
+                if row.get(field):
+                    levels[str(row[field]).casefold()] = efforts
+        self._efforts = levels
+
+    def supported_reasoning_efforts(self, model):
+        """ProviderProfile hook. Unknown is None, known with no levels is an empty tuple."""
+        return getattr(self, '_efforts', {}).get(str(model or '').strip().casefold())
+
+    def invalidate_catalog_cache(self):
+        self.refresh_efforts(self._routes())
+
+    def _menu(self):
+        # A catalog written by an older Hermes can still contain the old, pinned second entry.
+        rows = self._routes()
+        self.refresh_efforts(rows)
+        try:
+            from hermes_constants import VALID_REASONING_EFFORTS
+        except ImportError:
+            return rows
+        if 'persistent' not in VALID_REASONING_EFFORTS:
+            return rows
+        capable = {r.get('model') for r in rows if r.get('harness') == 'codex-cli'
+                   and 'persistent' in (r.get('efforts') or [])}
+        return [r for r in rows if not (r.get('harness') == 'codex-cli' and r.get('model') in capable
+                                        and r.get('fixed_effort') == 'persistent')]
+
     def fetch_models(self, *, api_key=None, base_url=None, timeout=8.0):
-        return [row['id'] for row in self._routes()] or None
+        return [row['id'] for row in self._menu()] or None
 
     def discover_models(self, **kwargs):
-        return [{'id': row['id'], 'label': row.get('label') or row['id']} for row in self._routes()] or None
+        return [{'id': row['id'], 'label': row.get('label') or row['id']} for row in self._menu()] or None
 
     def build_api_kwargs_extras(self, *, reasoning_config=None, **context):
         effort = None
@@ -253,9 +296,25 @@ class HubProfile(ProviderProfile):
         return Client(**kwargs)
 
 
-register_provider(HubProfile(
+def _codex_levels(provider, model, base_url=None):
+    # The chat-completions transport rechecks the endpoint under "custom", without the provider name.
+    if provider != NAME and not (provider == 'custom' and str(base_url or '').rstrip('/') == ENDPOINT):
+        return None
+    # Resolve against the active home on every call. A gateway can serve several different homes.
+    profile = get_provider_profile(NAME)
+    if getattr(profile, 'base_url', None) == ENDPOINT:
+        return profile.supported_reasoning_efforts(model)
+    return None
+
+
+_profile = HubProfile(
     name=NAME, display_name='Hermes hub',
     description='Coding harnesses (Claude Code, Codex CLI, Antigravity, DeepSeek Harness, OpenCode) as models of your Hermes chat, with your Hermes prompt, tools and approvals',
-    auth_type='external_process', process_command='sh', base_url='hub://harness',
+    auth_type='external_process', process_command='sh', base_url=ENDPOINT,
     supports_health_check=False, supports_model_listing=True, supports_streaming=True,
-    model_capabilities=Capabilities()))
+    model_capabilities=Capabilities())
+if hasattr(_profile, 'setup_reasoning_efforts'):
+    _profile.setup_reasoning_efforts = _profile.supported_reasoning_efforts
+_profile.invalidate_catalog_cache()
+register_provider(_profile)
+effort_compat.install(_codex_levels)

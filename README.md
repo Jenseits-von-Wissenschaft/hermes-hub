@@ -1,10 +1,10 @@
 # hermes-hub
 
 Hermes in your own coding sessions. Codex CLI, Claude Code, Antigravity and OpenCode get your Hermes working style,
-memory and tools when you ask for them, and can see and steer the work your Hermes runs. An ordinary Hermes plugin on
-documented surfaces, with a reversible setup per harness.
+memory and tools when you ask for them, and can see and steer the work your Hermes runs. Each harness has a reversible
+setup. See **Efforts** below for the local provider compatibility change in 0.15.3.
 
-Version 0.15.1 · Hermes 0.23.0 or later · macOS or Linux
+Version 0.15.3 · Hermes 0.23.0 or later · macOS or Linux
 
 ## 1. What it achieves
 
@@ -108,11 +108,23 @@ other model a harness has can be typed with hyphens: `Kimi-K3-in-OpenCode`, `dee
 ChatGPT and Claude models are never run through OpenRouter.
 
 **Efforts.** Each model takes the reasoning efforts its harness itself offers, read from the harness: Codex CLI's model
-cache, Claude Code's `--help`, Antigravity's model list, DeepSeek Harness's config schema, OpenCode's variants. A level
-newer than the hub is kept too. Hermes can send only its own names (none, minimal, low … max, ultra), so a level beyond
-them gets a menu entry of its own that always runs at it: `GPT 6.3 Astra (Persistent) in Codex CLI`
-(`GPT-6.3-Astra-Persistent-in-Codex-CLI`) runs at Codex's `persistent`, whatever effort Hermes's control shows. The
-entry goes by itself once Hermes knows the name. agent-routing can put it in its map as a route without an effort.
+cache, Claude Code's `--help`, Antigravity's model list, DeepSeek Harness's config schema, OpenCode's variants.
+For **GPT 6.3 Astra in Codex CLI**, choose **Ultra** or **Persistent** on the same model under **Hermes hub**.
+In a chat, use `/reasoning ultra` or `/reasoning persistent`. Only models that list a level in the Codex catalog
+offer it. The old `GPT-6.3-Astra-Persistent-in-Codex-CLI` ID still works for existing chats. On older Hermes
+versions, a level Hermes cannot name gets a separate fixed-effort entry.
+
+Hub uses Hermes's documented `ProviderProfile.supported_reasoning_efforts` and `setup_reasoning_efforts` hooks.
+Each profile keeps its own in-memory copy of the levels. Listing or refreshing models updates that copy.
+
+Hermes 1.1.1 skips the provider hooks in three places. [The local compatibility module](plugin/hermes-hub-models/effort_compat.py)
+supplements the Desktop picker, Persistent selection and the chat transport for Hub's Codex CLI routes. It asks
+Hermes first. A release number never disables these fallbacks. If a helper disappears or changes incompatibly,
+the other two continue working. A missing effort or a request that sends Max again is a reason to run
+`tests/test_efforts.py` against the updated environment.
+
+The provider remains for local use. Hermes's plugin catalog rejects the three runtime overrides. Each can be
+removed when the corresponding Hermes code reads the provider hook directly.
 
 **What a harness model may do without asking.** Each of these is `ask` (the default), `allow` or `refuse`:
 writing outside the chat's folder (`outside`), pushing (`push`), publishing (`publish`: pull requests, issues,
@@ -319,7 +331,7 @@ Codex CLI, Claude Code, Antigravity and OpenCode are supported, hub sessions are
 
 ```
 plugin/hermes-hub/   the installable plugin: hub/ (servers, CLI, setup, harness_kit), bin/, desktop/plugin.js
-tests/               offline tests (155)
+tests/               offline tests (172)
 scripts/             install.py, check.sh, live/ (real claude and agy in scratch homes, no model call)
 ```
 

@@ -277,6 +277,7 @@ def provider_plugin():
     spec = importlib.util.spec_from_file_location('hub_models_provider',
                                                   ROOT / 'plugin' / 'hermes-hub-models' / '__init__.py')
     plugin = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = plugin
     spec.loader.exec_module(plugin)
     return plugin
 
